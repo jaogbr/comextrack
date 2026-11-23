@@ -8511,7 +8511,11 @@ const LOTE_EXTRACTION_RULES = {
       // Lote: Qty Batch BottleLot MfgDate ... Exp Date ExpDate — não depende do cabeçalho
       // "Qty Batch Bottle Lot Mfg Date" estar logo antes (mais robusto a variação de layout
       // do texto extraído do PDF), só da sequência de dados + a palavra "Exp Date".
-      const lotRegex = /(\d[\d,]*)\s+(\S+)\s+(\S+)\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s+Exp Date\s+(\d{1,2}\/\d{1,2}\/\d{2,4})/g;
+      /* Datas aceitas: dd/mm/aaaa (faturas antigas) e aaaa/mm/dd ou aaaa-mm-dd (faturas atuais, ex.: 2026/10/15).
+         Tudo é normalizado para dd/mm/aaaa. */
+      const DT = '(\\d{1,2}\\/\\d{1,2}\\/\\d{2,4}|\\d{4}[\\/-]\\d{1,2}[\\/-]\\d{1,2})';
+      const normData = d => { const m = /^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/.exec(d); return m ? String(m[3]).padStart(2,'0')+'/'+String(m[2]).padStart(2,'0')+'/'+m[1] : d; };
+      const lotRegex = new RegExp('(\\d[\\d,]*)\\s+(\\S+)\\s+(\\S+)\\s+' + DT + '\\s+Exp Date\\s+' + DT, 'g');
       const lots = [];
       let lm;
       while((lm = lotRegex.exec(norm)) !== null){
@@ -8522,7 +8526,7 @@ const LOTE_EXTRACTION_RULES = {
         lots.push({
           pn: pn || 'PN não identificado',
           bottleLot, quantidade: parseInt(String(qty).replace(/,/g,''),10)||0,
-          manufactureDate: mfgDate, expireDate: expDate,
+          manufactureDate: normData(mfgDate), expireDate: normData(expDate),
         });
       }
       return lots;
@@ -9998,7 +10002,17 @@ function stageHasProgress(p, s){
     const customProgress = (p.customPayments||[]).some(cp=>(p.payments['custom:'+cp.id]||{}).checked);
     return fixedProgress || customProgress;
   }
-  return (p.checklist[s.key]||[]).some(Boolean);
+  /* "Cotação" e "Definição do agente de cargas" são marcos administrativos que podem acontecer CEDO
+     (antes do provisionamento, da confirmação de prontidão etc.) — marcá-los não faz o processo
+     "avançar" pra Fase 4 e, por consequência, não transforma o que falta nas fases anteriores em
+     "Pendente da fase anterior". Os demais itens da fase (entrega no agente, booking, BL, embarque)
+     continuam contando normalmente. */
+  const ignoraProgresso = ['Cotação agente de cargas','Definição agente de cargas'];
+  const marcados = p.checklist[s.key]||[];
+  if(s.key==='fase4' && Array.isArray(s.items)){
+    return s.items.some((label,idx)=>marcados[idx] && !ignoraProgresso.includes(label));
+  }
+  return marcados.some(Boolean);
 }
 
 function recomputeStatus(p){
@@ -10213,13 +10227,16 @@ function syncCustosFromMemoria(){
 function computeCosts(p){
   const mem = getMemoriaCustos(p);
   const num0 = k => mem[k]!=null ? mem[k] : (parseFloat(p[k])||0);
-  const fob = parseFloat(p.fob)||0;
+  /* FOB = valor dos produtos preenchido nos Itens (quando houver); dólar de pagamento (Custo de Importação), se informado, converte o FOB. */
+  const fobItens = (p.itens||[]).reduce((t,it)=>t+((parseFloat(it.valorUnitarioUsado)||0)*(parseFloat(it.quantidade)||0)),0);
+  const fob = fobItens>0 ? Math.round(fobItens*100)/100 : (parseFloat(p.fob)||0);
   const frete = num0('frete');
   const seguro = num0('seguro');
   const cambio = parseFloat(p.cambio)||0;
+  const taxaPagN = parseFloat(String((p.custoImp||{}).taxaPag||'').replace(/\./g,'').replace(',','.'))||0;
   const cifUsd = fob + frete + seguro;
-  const cifBrl = cifUsd * cambio;
-  const fobBrl = fob * cambio;
+  const fobBrl = fob * (taxaPagN>0 ? taxaPagN : cambio);
+  const cifBrl = fobBrl + (frete + seguro) * cambio;
   const seguroBrl = seguro * cambio;
   const ii = num0('ii');
   const ipi = num0('ipi');
@@ -15888,9 +15905,10 @@ function getPagamentosEstimados(p, leve){
     const bol = num(ci.boletoFrete);
     const fr = bol>0 ? bol : (mem.freteBrl!=null ? mem.freteBrl : 0);
     if(fr>0) out.fixos.freteInternacional = r2(fr);
-    const mapa = { honorarios:'prestacaoDespachante', dta:'dta', armTora:'armazenagemZonaSecundaria', armConfins:'armazenagemZonaSecundaria', armMovecta:'armazenagemZonaPrimaria', lavagem:'lavagemContainer' };
+    const mapa = { honorarios:'prestacaoDespachante', dta:'dta', armTora:'armazenagemZonaSecundaria', armConfins:'armazenagemZonaSecundaria', armConfins2:'armazenagemZonaSecundaria', armMovecta:'armazenagemZonaPrimaria', lavagem:'lavagemContainer' };
     const ignorar = { frete:1, seguro:1, acresc:1, sisc:1, difFrete:1 };
     /* Fonte única: a coluna amarela (Valor desp. importação) da aba Despesas de importação. */
+    const vistos = {};
     let D = null;
     try{ D = CCX.despImport(JSON.parse(JSON.stringify(ccxBuildState(p, window.__ccxCatalogo||[])))); }catch(e){ D = null; }
     if(D){
@@ -15905,7 +15923,11 @@ function getPagamentosEstimados(p, leve){
         if(!mexeu) return;
         const v = L.E;   /* valor da despesa (o que se paga); a coluna amarela líquida só vale para o total do custo de importação */
         if(!(v>0.004)) return;
-        if(mapa[L.key]) out.fixos[mapa[L.key]] = r2(v);
+        if(/^dta\d+$/.test(L.key)) mapa[L.key] = 'dta';
+        if(mapa[L.key]){
+          /* Duas NFs (Confins): soma as linhas que levam ao mesmo pagamento. */
+          out.fixos[mapa[L.key]] = r2((vistos[mapa[L.key]] ? out.fixos[mapa[L.key]] : 0) + v); vistos[mapa[L.key]] = true;
+        }
         else out.customs.push({ nome:(L.nome||'').trim(), valor:r2(v) });
       });
     }else{
@@ -17012,7 +17034,8 @@ function calcular(state) {
     pc(7, 5, 'DECLARAÇÃO: ', { fill: COR.lav, al: 'left' }); pc(7, 6, '', { fill: COR.lav, entrada: true });
     for (var q8 = 2; q8 <= 6; q8++) ws.getCell(8, q8).border = xlBorda();
     pc(8, 2, 'VALOR TOTAL DOS PRODUTOS', {}); ws.mergeCells(8, 2, 8, 6);
-    pc(8, 7, gU(T.fob), { f: fG(8), nf: USD, fill: COR.cin, b: true }); pc(8, 8, T.fob, { f: CI + 'J' + c.C_TOT, nf: NF.brl, fill: COR.cin, b: true });
+    /* Origem em USD = soma dos itens (FOB BRL convertido pelo dólar de PAGAMENTO quando informado), não pelo da DI. */
+    pc(8, 7, tf > 0 ? T.fob / tf : 0, { f: 'IF($H$6>0,H8/$H$6,' + fG(8) + ')', nf: USD, fill: COR.cin, b: true }); pc(8, 8, T.fob, { f: CI + 'J' + c.C_TOT, nf: NF.brl, fill: COR.cin, b: true });
     faixa(9, 2, 9, 8, '', {});
     SLOTS.forEach(function (s, q) {
       var r = 10 + q, v = slotVal(s[0]);
@@ -17077,11 +17100,12 @@ function calcular(state) {
       pc(b + 3, 7, 'DÓLAR', { fill: COR.lav, al: 'center' }); pc(b + 3, 8, 'REAL', { fill: COR.lav, al: 'center' });
       faixa(rP, 3, rP, 6, 'PREÇO UNITÁRIO NA ORIGEM (Unit price origin)', {});
       var pu = num(it.fob) * c.tf;
-      pc(rP, 7, gU(pu), { f: fG(rP), nf: USD, fill: COR.cin }); pc(rP, 8, pu, { f: CI + 'I' + cr, nf: NF.brlU, fill: COR.cin });
+      /* O dólar de PAGAMENTO só vale para o FOB (origem); o resto usa o da DI. */
+      pc(rP, 7, tf > 0 ? pu / tf : 0, { f: 'IF($H$6>0,H' + rP + '/$H$6,' + fG(rP) + ')', nf: USD, fill: COR.cin }); pc(rP, 8, pu, { f: CI + 'I' + cr, nf: NF.brlU, fill: COR.cin });
       faixa(rQ, 3, rQ, 6, 'QUANTIDADE', {});
       faixa(rQ, 7, rQ, 8, l.qtd, { f: CI + 'F' + cr, nf: NF.int, al: 'center' });
       faixa(rT, 3, rT, 6, 'PREÇO TOTAL ORIGEM', {});
-      pc(rT, 7, gU(l.fob), { f: 'G' + rP + '*G' + rQ, nf: USD, fill: COR.pec, b: true }); pc(rT, 8, l.fob, { f: CI + 'J' + cr, nf: NF.brl, fill: COR.pec, b: true });
+      pc(rT, 7, tf > 0 ? l.fob / tf : 0, { f: 'G' + rP + '*G' + rQ, nf: USD, fill: COR.pec, b: true }); pc(rT, 8, l.fob, { f: CI + 'J' + cr, nf: NF.brl, fill: COR.pec, b: true });
       // despesas listadas na DI
       banda(rDI, 3, 6, 'DESPESAS LISTADAS NA DI', true);
       SLOTS.forEach(function (s, q) {
@@ -17194,12 +17218,14 @@ function calcular(state) {
       var r = x[0];
       pc(r, 2, x[1], { al: 'center' });
       faixa(r, 3, r, 7, x[2], {});
-      pc(r, 8, gU(x[3]), { f: fU(r), nf: USD, fill: x[5] ? undefined : COR.cin });
+      var usdTop = (r === 7) ? (c.tf > 0 ? x[3] / c.tf : 0) : gU(x[3]);
+      var fTop = (r === 7) ? 'IF(I5>0,I7/I5,0)' : fU(r);   // origem (FOB): dólar de pagamento
+      pc(r, 8, usdTop, { f: fTop, nf: USD, fill: x[5] ? undefined : COR.cin });
       pc(r, 9, x[3], { f: x[4], nf: NF.brl, fill: x[5] ? COR.cin : undefined });
     });
     pc(13, 2, 8, { al: 'center' });
     faixa(13, 3, 13, 7, 'PREÇO CIF (FOB + FRETE + SEGURO) = VALOR ADUANEIRO', { b: true, al: 'right' });
-    pc(13, 8, gU(vaTot), { f: fU(13), nf: USD, b: true });
+    pc(13, 8, (c.tf > 0 ? T.fob / c.tf : 0) + gU(vaTot - T.fob), { f: 'H7+IF(' + G5 + '>0,(I13-I7)/' + G5 + ',0)', nf: USD, b: true });
     pc(13, 9, vaTot, { f: '\'CUSTO IMP\'!L' + c.C_TOT, nf: NF.brl, b: true });
     faixa(14, 2, 14, 9, '', { fill: COR.lav });
     var TRB = [['I.I (NÃO RECUPERÁVEL)', 16, T.ii], ['I.P.I. (RECUPERÁVEL)', 17, T.ipi], ['PIS (RECUPERÁVEL)', 18, T.pis], ['COFINS (RECUPERÁVEL)', 19, T.cofins], ['ICMS (DIFERIDO)', 20, T.icms]];
@@ -17469,15 +17495,15 @@ function calcular(state) {
       xlCel(wsC.getCell(r, 10), l.fob, { f: 'F' + r + '*I' + r, nf: NF.brl });
       xlCel(wsC.getCell(r, 11), l.aduaneiras, { f: 'RATEIO!' + cAdu + rr, nf: NF.brl });
       xlCel(wsC.getCell(r, 12), l.valorAduaneiro, { f: 'J' + r + '+K' + r, nf: NF.brl });
-      /* Imposto vindo da Memória de Cálculo: valor fixo (entrada) e alíquota efetiva só informativa. */
+      /* Imposto vindo da Memória de Cálculo: valor fixo (entrada); a % exibida é a alíquota do imposto (cadastro de NCM), só informativa. */
       var fxI = it.iiV != null && String(it.iiV) !== '', fxP = it.ipiV != null && String(it.ipiV) !== '', fxR = it.pisV != null && String(it.pisV) !== '', fxC = it.cofinsV != null && String(it.cofinsV) !== '';
-      xlCel(wsC.getCell(r, 13), fxI ? (l.valorAduaneiro > 0 ? l.ii / l.valorAduaneiro : 0) : num(it.ii) / 100, { entrada: !fxI, nf: NF.pct });
+      xlCel(wsC.getCell(r, 13), fxI ? (num(it.ii) > 0 ? num(it.ii) / 100 : (l.valorAduaneiro > 0 ? l.ii / l.valorAduaneiro : 0)) : num(it.ii) / 100, { entrada: !fxI, nf: NF.pct });
       xlCel(wsC.getCell(r, 14), l.ii, fxI ? { entrada: true, nf: NF.brl } : { f: 'L' + r + '*M' + r, nf: NF.brl });
-      xlCel(wsC.getCell(r, 15), fxP ? (l.valorAduaneiro + l.ii > 0 ? l.ipi / (l.valorAduaneiro + l.ii) : 0) : num(it.ipi) / 100, { entrada: !fxP, nf: NF.pct });
+      xlCel(wsC.getCell(r, 15), fxP ? (num(it.ipi) > 0 ? num(it.ipi) / 100 : (l.valorAduaneiro + l.ii > 0 ? l.ipi / (l.valorAduaneiro + l.ii) : 0)) : num(it.ipi) / 100, { entrada: !fxP, nf: NF.pct });
       xlCel(wsC.getCell(r, 16), l.ipi, fxP ? { entrada: true, nf: NF.brl } : { f: '(L' + r + '+N' + r + ')*O' + r, nf: NF.brl });
-      xlCel(wsC.getCell(r, 17), fxR ? (l.valorAduaneiro > 0 ? l.pis / l.valorAduaneiro : 0) : num(it.pis) / 100, { entrada: !fxR, nf: NF.pct });
+      xlCel(wsC.getCell(r, 17), fxR ? (num(it.pis) > 0 ? num(it.pis) / 100 : (l.valorAduaneiro > 0 ? l.pis / l.valorAduaneiro : 0)) : num(it.pis) / 100, { entrada: !fxR, nf: NF.pct });
       xlCel(wsC.getCell(r, 18), l.pis, fxR ? { entrada: true, nf: NF.brl } : { f: 'L' + r + '*Q' + r, nf: NF.brl });
-      xlCel(wsC.getCell(r, 19), fxC ? (l.valorAduaneiro > 0 ? l.cofins / l.valorAduaneiro : 0) : num(it.cofins) / 100, { entrada: !fxC, nf: NF.pct });
+      xlCel(wsC.getCell(r, 19), fxC ? (num(it.cofins) > 0 ? num(it.cofins) / 100 : (l.valorAduaneiro > 0 ? l.cofins / l.valorAduaneiro : 0)) : num(it.cofins) / 100, { entrada: !fxC, nf: NF.pct });
       xlCel(wsC.getCell(r, 20), l.cofins, fxC ? { entrada: true, nf: NF.brl } : { f: 'L' + r + '*S' + r, nf: NF.brl });
       xlCel(wsC.getCell(r, 21), num(it.icms) / 100, { entrada: true, nf: NF.pct });
       xlCel(wsC.getCell(r, 22), l.icms, { f: 'IF(AND(U' + r + '>0,U' + r + '<1),(L' + r + '+N' + r + '+P' + r + '+R' + r + '+T' + r + '+W' + r + ')/(1-U' + r + ')*U' + r + ',0)', nf: NF.brl });
@@ -17562,7 +17588,8 @@ function ccxDespesasPadrao(p){
   if(ccxIsAereo(p)) return base.concat([
     d('honorarios','Honorários do despachante','BRL',false),
     d('li','Taxa de emissão de LI','BRL',false),
-    d('armConfins','Armazenagem Confins','BRL',false),
+    d('armConfins','Armazenagem Confins (NF 1)','BRL',false),
+    d('armConfins2','Armazenagem Confins (NF 2)','BRL',false),
   ]);
   return base.concat([
     d('demurrage','Demurrage','BRL',false),
@@ -17580,7 +17607,9 @@ function ccxDespesasPadrao(p){
 function ccxNomeLinha(p, d){
   const ex = (p && p.extra) || {};
   if(d.key==='honorarios') return 'Honorários do despachante' + (ex.despachante ? ' – '+ex.despachante : '');
-  if(d.key==='dta') return 'Transporte DTA' + (ex.transportadoraDTA ? ' – '+ex.transportadoraDTA : '');
+  const multi = Math.max(1, parseInt(p && p.containersQty)||1) > 1;
+  const mm = /^dta(\d+)$/.exec(d.key||'');
+  if(d.key==='dta' || mm) return 'Transporte DTA' + (ex.transportadoraDTA ? ' – '+ex.transportadoraDTA : '') + (multi ? ' (Container '+(mm?mm[1]:'1')+')' : '');
   return d.nome;
 }
 
@@ -17634,6 +17663,32 @@ function ensureCustoImp(p){
   if(!ci.boletoFrete){ const pf = (p.payments||{}).freteInternacional; if(pf && !pf.autoFilled && (parseFloat(pf.valor)||0)>0) ci.boletoFrete = fmtNumberBR(parseFloat(pf.valor)); }
   ci.cred = ci.cred || {};
   if(ci.nfFrete==null) ci.nfFrete = '';
+  /* Marítimo: DTA com 2+ containers tem uma NF por container — uma linha por container (dta, dta2, dta3…), unificadas no cálculo. */
+  if(!ccxIsAereo(p)){
+    const nC = Math.min(12, Math.max(1, parseInt(p.containersQty)||1));
+    const iD = ci.despesas.findIndex(d=>d.key==='dta');
+    if(iD>=0){
+      const extrasKeys = ci.despesas.filter(d=>/^dta\d+$/.test(d.key||'')).map(d=>d.key);
+      for(let i=2;i<=nC;i++){
+        if(!extrasKeys.includes('dta'+i)){
+          let pos = iD+1; while(ci.despesas[pos] && /^dta\d+$/.test(ci.despesas[pos].key||'') && parseInt(ci.despesas[pos].key.slice(3))<i) pos++;
+          ci.despesas.splice(pos, 0, { key:'dta'+i, nome:'Transporte DTA', moeda:'BRL', valor:'', rateio:'fob', aduaneiro:false });
+        }
+      }
+      /* containers a menos: remove as linhas extras vazias */
+      ci.despesas = ci.despesas.filter(d=>{ const m = /^dta(\d+)$/.exec(d.key||''); return !(m && parseInt(m[1])>nC && !(CCX.num(d.valor)>0)); });
+      ci.despesas.forEach(d=>{ const m = /^dta(\d+)$/.exec(d.key||''); if(m) d.nome = ccxNomeLinha(p, d); });
+      if(nC>1){ const d1 = ci.despesas.find(d=>d.key==='dta'); if(d1) d1.nome = ccxNomeLinha(p, d1); }
+    }
+  }
+  /* Aéreo: armazenagem em Confins sempre tem duas notas fiscais, cada uma com seus impostos — duas linhas, unificadas no cálculo/pagamento. */
+  if(ccxIsAereo(p)){
+    const iC = ci.despesas.findIndex(d=>d.key==='armConfins');
+    if(iC>=0){
+      if(/^armazenagem confins$/i.test((ci.despesas[iC].nome||'').trim())) ci.despesas[iC].nome = 'Armazenagem Confins (NF 1)';
+      if(!ci.despesas.some(d=>d.key==='armConfins2')) ci.despesas.splice(iC+1, 0, { key:'armConfins2', nome:'Armazenagem Confins (NF 2)', moeda:'BRL', valor:'', rateio:'fob', aduaneiro:false });
+    }
+  }
   ci.despesas.forEach(d=>{ if(d.key==='honorarios' || d.key==='dta') d.nome = ccxNomeLinha(p, d); });
   /* Linhas automáticas vazias são preenchidas com o valor do processo; frete/seguro/acréscimos/Siscomex da DI seguem a Memória de Cálculo. */
   try{
@@ -17762,14 +17817,20 @@ async function renderCustoImpTab(){
   const despRows = ci.despesas.map((d0,k)=>{ const d = S.despesas[k] || d0;
     const mesclado = dfx.acrescBrl>0;
     if(mesclado && /^acr[eé]scimos/i.test(d0.nome||'')) return '';   // acréscimos já somados na linha de frete
+    if(d0.key==='armConfins2' || /^dta\d+$/.test(d0.key||'')) return '';   // NFs por container/Confins só se separam em Despesas de importação
+    const grp = d0.key==='armConfins' ? ['armConfins2'] : (d0.key==='dta' ? ci.despesas.filter(x=>/^dta\d+$/.test(x.key||'')).map(x=>x.key) : []);
+    const isConf = d0.key==='armConfins' || (d0.key==='dta' && grp.length>0);
+    const grpIdx = grp.map(g=>ci.despesas.findIndex(x=>x.key===g)).filter(i=>i>=0);
+    const confTot = isConf ? ((CCX.num(d0.valor)) + grpIdx.reduce((t,i)=>t+CCX.num(ci.despesas[i].valor),0)) : 0;
+    const confNome = d0.key==='armConfins' ? 'Armazenagem Confins' : 'Transporte DTA' + (((p.extra||{}).transportadoraDTA) ? ' – '+p.extra.transportadoraDTA : '');
     const isFreteMesc = mesclado && /^frete internacional/i.test(d0.nome||''); const isDF = /^diferen[cç]a de frete/i.test(d.nome||''), isDS = false; const isDiff = isDF||isDS; const bol = isDF?ci.boletoFrete:ci.boletoSiscomex; const base = isDF?dfx.freteDI:dfx.siscDI; return `
     <tr>
-      <td><input ${dis||isFreteMesc?'disabled':''} type="text" value="${(d.nome||'').replace(/"/g,'&quot;')}" onchange="ccxSetDesp(${k},'nome',this.value)" style="${inp} width:100%;"></td>
+      <td><input ${dis||isFreteMesc||isConf?'disabled':''} type="text" value="${isConf?confNome:(d.nome||'').replace(/"/g,'&quot;')}" onchange="ccxSetDesp(${k},'nome',this.value)" style="${inp} width:100%;"></td>
       <td><select ${dis||isDiff||isFreteMesc?'disabled':''} onchange="ccxSetDesp(${k},'moeda',this.value)" style="${inp}"><option value="USD" ${d.moeda==='USD'?'selected':''}>USD</option><option value="BRL" ${d.moeda==='BRL'?'selected':''}>BRL</option></select></td>
-      <td>${isDiff?`<input ${dis} type="text" inputmode="decimal" value="${bol||''}" placeholder="valor total do frete" oninput="maskCurrencyInput(this)" onchange="ccxSetBoleto('${isDF?'boletoFrete':'boletoSiscomex'}',this.value)" style="${inp} width:110px; text-align:right;" title="Digite o valor total do frete. O custo lançado é: total − ${isDF?'frete':'taxa'} da DI (R$ ${fmtNumberBR(base)})">`:`<input ${dis||isFreteMesc?'disabled':''} type="text" inputmode="decimal" value="${d.valor||''}" onchange="ccxSetDesp(${k},'valor',this.value)" style="${inp} width:110px; text-align:right;" ${isFreteMesc?'title="Frete da DI + acréscimos (R$). Para alterar, edite a Memória de Cálculo."':''}>`}</td>
+      <td>${isDiff?`<input ${dis} type="text" inputmode="decimal" value="${bol||''}" placeholder="valor total do frete" oninput="maskCurrencyInput(this)" onchange="ccxSetBoleto('${isDF?'boletoFrete':'boletoSiscomex'}',this.value)" style="${inp} width:110px; text-align:right;" title="Digite o valor total do frete. O custo lançado é: total − ${isDF?'frete':'taxa'} da DI (R$ ${fmtNumberBR(base)})">`:`<input ${dis||isFreteMesc?'disabled':''} type="text" inputmode="decimal" value="${isConf ? (confTot>0?fmtNumberBR(confTot):'') : (d.valor||'')}" onchange="${isConf?`ccxSetConfinsTotal(${k},this.value)`:`ccxSetDesp(${k},'valor',this.value)`}" style="${inp} width:110px; text-align:right;" ${isConf?'title="Total das duas notas de Confins. A divisão por NF fica em Despesas de importação."':''} ${isFreteMesc?'title="Frete da DI + acréscimos (R$). Para alterar, edite a Memória de Cálculo."':''}>`}</td>
       <td><select ${dis} onchange="ccxSetDesp(${k},'rateio',this.value)" style="${inp}">${rateios.map(r=>`<option value="${r[0]}" ${d.rateio===r[0]?'selected':''}>${r[1]}</option>`).join('')}</select></td>
       <td style="text-align:center;"><input ${dis} type="checkbox" ${d.aduaneiro?'checked':''} onchange="ccxSetDesp(${k},'aduaneiro',this.checked)" title="Entra no valor aduaneiro (base de II, IPI, PIS e COFINS)"></td>
-      <td style="text-align:right;">${fmtBRL(T.porDespesa[k]||0)}${isDiff&&CCX.num(bol)>0?`<div class="form-hint" style="margin:0;">boleto ${fmtBRL(CCX.num(bol))} − DI ${fmtBRL(base)}</div>`:''}</td>
+      <td style="text-align:right;">${fmtBRL((T.porDespesa[k]||0) + (isConf ? grpIdx.reduce((t,i)=>t+(T.porDespesa[i]||0),0) : 0))}${isDiff&&CCX.num(bol)>0?`<div class="form-hint" style="margin:0;">boleto ${fmtBRL(CCX.num(bol))} − DI ${fmtBRL(base)}</div>`:''}</td>
       <td>${canEditHere?`<button class="btn" style="padding:2px 8px;" onclick="ccxRemoveDesp(${k})" title="Remover">×</button>`:''}</td>
     </tr>`; }).join('');
 
@@ -17872,14 +17933,24 @@ function ccxRenderDespImport(p, ci, S, dis, canEditHere, inp){
   const ni = (key, campo, v)=> `<input ${dis} type="text" inputmode="decimal" value="${v?fmtNumberBR(v):''}" placeholder="0,00" oninput="maskCurrencyInput(this)" onchange="ccxSetCredito('${key}','${campo}',this.value)" style="${inp} width:96px; text-align:right;">`;
   const tdN = v => `<td style="text-align:right;">${fmtBRL(v)}</td>`;
   const amarelo = 'background:#FFF2CC; color:#000; font-weight:700;';
-  const rows = D.linhas.filter(L=>Math.abs(L.E)>0).map(L=>`
+  /* Confins (2 NFs) e DTA (1 NF por container): a coluna amarela é unificada numa célula só por grupo. */
+  const grupoDe = key => key==='armConfins'||key==='armConfins2' ? 'confins' : (key==='dta'||/^dta\d+$/.test(key||'') ? 'dta' : null);
+  const grpInfo = {};
+  const visiveis = D.linhas.filter(L=>Math.abs(L.E)>0 || L.key==='armConfins' || L.key==='armConfins2' || (/^dta\d+$/.test(L.key||'')) || (L.key==='dta' && ci.despesas.some(x=>/^dta\d+$/.test(x.key||''))));
+  visiveis.forEach(L=>{ const g = grupoDe(L.key); if(!g) return; const gi = grpInfo[g] = grpInfo[g] || { n:0, soma:0, primeira:L.key }; gi.n++; gi.soma += L.J; });
+  const rows = visiveis.map(L=>{
+    const kc = (L.key==='armConfins'||L.key==='armConfins2'||L.key==='dta'||/^dta\d+$/.test(L.key||'')) ? ci.despesas.findIndex(x=>x.key===L.key) : -1;
+    const celValor = kc>=0 ? `<td style="text-align:right;"><input ${dis} type="text" inputmode="decimal" value="${CCX.num(ci.despesas[kc].valor)>0?ci.despesas[kc].valor:''}" placeholder="valor da NF" oninput="maskCurrencyInput(this)" onchange="ccxSetDesp(${kc},'valor',this.value)" style="${inp} width:110px; text-align:right;"></td>` : tdN(L.E);
+    return `
     <tr>
-      <td>${L.nome}</td>${tdN(L.E)}
+      <td>${L.nome}</td>${celValor}
       <td>${ni(L.key,'ret',CCX.num((ci.cred[L.key]||{}).ret))}</td>
       <td>${ni(L.key,'cofins',CCX.num((ci.cred[L.key]||{}).cofins))}</td>
       <td>${ni(L.key,'pis',CCX.num((ci.cred[L.key]||{}).pis))}</td>
-      ${tdN(L.I)}<td style="text-align:right; ${amarelo}">${fmtBRL(L.J)}${ccxBtnCopiar(L.J)}</td>
-    </tr>`).join('');
+      ${tdN(L.I)}${(()=>{ const g = grupoDe(L.key), gi = g && grpInfo[g];
+        if(gi && gi.n>1){ return gi.primeira===L.key ? `<td rowspan="${gi.n}" style="text-align:right; vertical-align:middle; ${amarelo}" title="Unificado: soma das notas">${fmtBRL(gi.soma)}${ccxBtnCopiar(gi.soma)}</td>` : ''; }
+        return `<td style="text-align:right; ${amarelo}">${fmtBRL(L.J)}${ccxBtnCopiar(L.J)}</td>`; })()}
+    </tr>`; }).join('');
   const cb = ci.cred.freteBoleto||{}, cn = ci.cred.freteNF||{};
   const resumo = [['Preço na origem (FOB)',D.fob],['Frete internacional (DI + acréscimos)',D.freteDI+D.acresc],['Seguro internacional',D.seguro],['Taxa Siscomex',D.sisc],['Tributos (II, IPI, PIS, COFINS, ICMS)',D.impostos]]
     .filter(x=>Math.abs(x[1])>0 || x[0].startsWith('Preço'))
@@ -17924,6 +17995,16 @@ function ccxTouch(){ renderCustoImpTab(); }
 function ccxSetTaxaPag(v){ const p = window.__editingProcess; ensureCustoImp(p).taxaPag = String(v||'').trim(); ccxTouch(); }
 function ccxSetBoleto(campo, v){ const p = window.__editingProcess; ensureCustoImp(p)[campo] = String(v||'').trim(); try{ prefillPagamentos(p); }catch(e){} ccxTouch(); }
 function ccxSetCred(k, v){ const p = window.__editingProcess; ensureCustoImp(p).creditos[k] = !!v; ccxTouch(); }
+/* Aba 1: valor único de Confins = soma das duas NFs; o ajuste entra na NF 1 (a NF 2 é preenchida em Despesas de importação). */
+function ccxSetConfinsTotal(k, v){
+  const p = window.__editingProcess; const ci = ensureCustoImp(p);
+  const d1 = ci.despesas[k]; if(!d1) return;
+  const outros = ci.despesas.filter(x=> d1.key==='armConfins' ? x.key==='armConfins2' : (d1.key==='dta' && /^dta\d+$/.test(x.key||'')));
+  const tot = CCX.num(v), nO = outros.reduce((t,x)=>t+CCX.num(x.valor),0);
+  d1.valor = tot>nO ? fmtNumberBR(tot-nO) : (tot>0 ? fmtNumberBR(tot) : ''); d1.moeda = 'BRL'; d1.user = true;
+  if(tot<=nO && tot>0) outros.forEach(x=>{ x.valor=''; });
+  ccxTouch();
+}
 function ccxSetDesp(k, campo, v){ const p = window.__editingProcess; const d = ensureCustoImp(p).despesas[k]; if(d){ d[campo] = v; if(campo==='valor'||campo==='moeda') d.user = true; ccxTouch(); } }
 function ccxRemoveDesp(k){ const p = window.__editingProcess; ensureCustoImp(p).despesas.splice(k,1); ccxTouch(); }
 function ccxAddDesp(){ const p = window.__editingProcess; ensureCustoImp(p).despesas.push({ nome:'Nova despesa', moeda:'BRL', valor:'', rateio:'fob', aduaneiro:false }); ccxTouch(); }
@@ -17932,6 +18013,29 @@ function ccxSetIcms(id, v){ const p = window.__editingProcess; ensureCustoImp(p)
 function ccxRecarregarDespesas(){
   if(!confirm('Refazer as despesas a partir do processo? Os valores digitados aqui serão substituídos.')) return;
   const p = window.__editingProcess; ccxPreencherDespesas(p, ensureCustoImp(p)); ccxTouch();
+}
+
+/* Excel: Confins (2 NFs) e DTA (1 NF por container) saem unificados numa linha só, com os impostos somados. */
+function ccxUnificarGrupos(S){
+  const num = CCX.num;
+  const grupoDe = key => (key==='armConfins'||key==='armConfins2') ? 'armConfins' : ((key==='dta'||/^dta\d+$/.test(key||'')) ? 'dta' : null);
+  const out = JSON.parse(JSON.stringify(S));
+  const grupos = {};
+  out.despesas.forEach((d,i)=>{ const g = grupoDe(d.key); if(g){ (grupos[g] = grupos[g] || []).push(i); } });
+  const remover = new Set();
+  Object.keys(grupos).forEach(g=>{
+    const idx = grupos[g]; if(idx.length<2) return;
+    const d1 = out.despesas[idx[0]];
+    let soma = 0, ret = 0, cof = 0, pis = 0;
+    idx.forEach(i=>{ const d = out.despesas[i]; soma += num(d.valor); const c = (out.cred||{})[d.key]||{}; ret += num(c.ret); cof += num(c.cofins); pis += num(c.pis); });
+    d1.valor = fmtNumberBR(soma); d1.moeda = 'BRL';
+    d1.nome = (d1.nome||'').replace(/\s*\((NF 1|Container 1)\)$/,'');
+    out.cred = out.cred || {};
+    out.cred[d1.key] = { ret: fmtNumberBR(ret), cofins: fmtNumberBR(cof), pis: fmtNumberBR(pis) };
+    idx.slice(1).forEach(i=>remover.add(i));
+  });
+  out.despesas = out.despesas.filter((d,i)=>!remover.has(i));
+  return out;
 }
 
 async function ccxBaixarExcel(){
@@ -17944,7 +18048,7 @@ async function ccxBaixarExcel(){
     await ccxLoadExcelJS();
     const S = ccxBuildState(p, window.__ccxCatalogo || []);
     if(!S.itens.some(i=>CCX.num(i.qtd)>0)){ if(msg) msg.textContent = 'O processo não tem itens com quantidade.'; return; }
-    const blob = await CCX.gerar(JSON.parse(JSON.stringify(S)));
+    const blob = await CCX.gerar(ccxUnificarGrupos(S));
     if(!blob){ if(msg) msg.textContent = 'Nada para gerar.'; return; }
     const nome = 'custo-importacao-' + String(S.processo||'processo').replace(/[^\w\-]+/g,'_') + '.xlsx';
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome;
@@ -18607,7 +18711,7 @@ function updateCostPreview(){
   el.innerHTML = `
     <tr><td>CIF (USD) — referência p/ base de cálculo</td><td>${fmtUSD(costs.cifUsd)}</td></tr>
     <tr><td>CIF (BRL) — referência p/ base de cálculo</td><td>${fmtBRL(costs.cifBrl)}</td></tr>
-    <tr><td>FOB (BRL)</td><td>${fmtBRL(costs.fobBrl)}</td></tr>
+    <tr><td>FOB (BRL)${(()=>{ const t = parseFloat(String((pLike.custoImp||{}).taxaPag||'').replace(/\./g,'').replace(',','.'))||0; return t>0 ? ` <span class="form-hint" style="margin:0;">(dólar de pagamento ${t.toLocaleString('pt-BR',{minimumFractionDigits:4})})</span>` : ''; })()}</td><td>${fmtBRL(costs.fobBrl)}</td></tr>
     <tr><td>Frete (BRL)${freteTag}</td><td>${fmtBRL(freteBrl)}</td></tr>
     ${temAcresc ? `<tr><td style="color:var(--muted);">↳ dos quais acréscimos (já incluídos no frete)</td><td style="color:var(--muted);">${fmtBRL(acrescBrl)}</td></tr>` : ''}
     <tr><td>Seguro (BRL)</td><td>${fmtBRL(costs.seguroBrl)}</td></tr>
