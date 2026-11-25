@@ -1450,6 +1450,10 @@ body.dark-mode .modal-process .modal-footer{background:rgba(255,255,255,0.05); b
 .process-summary-row{display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-bottom:16px;}
 .process-summary-row.has-4{grid-template-columns:repeat(4,1fr);}
 .process-summary-card{background:var(--paper); border:1px solid var(--border); border-radius:10px; padding:14px 16px;}
+.process-summary-card.is-clickable{cursor:pointer; transition:transform .12s, box-shadow .12s;}
+.process-summary-card.is-clickable:hover{transform:translateY(-1px); box-shadow:0 10px 26px rgba(31,58,91,0.13);}
+.process-summary-card.is-clickable:focus-visible{outline:2px solid var(--ink-blue-fg,#2f6fb3); outline-offset:2px;}
+.process-summary-link{margin-top:6px; font-size:11px; color:var(--ink-blue-fg,#2f6fb3); font-weight:600;}
 .modal-process .process-summary-card, .modal-view .process-summary-card{
   background:rgba(255,255,255,0.72); border:1px solid rgba(183,197,214,0.68); border-radius:18px;
   box-shadow:0 8px 24px rgba(31,58,91,0.07), inset 0 1px 0 rgba(255,255,255,0.88);
@@ -4728,13 +4732,102 @@ function computePrevisaoEntradaEstoque(p){
     if(confirmada) data = confirmada;
     else if(i===0) data = chegadaBase;
     else data = addDiasUteis(runningDate, step.dias);
-    marcos.push({ key:step.key, label:step.label, data, confirmada: !!confirmada });
+    // Explicação de como a data chegou ali (popup de histórico): base anterior, dias úteis somados
+    // e, nos marcos já confirmados, quanto a realidade se desviou do que o prazo padrão projetava.
+    const anterior = i>0 ? marcos[i-1] : null;
+    const projetadaPadrao = (i>0) ? addDiasUteis(runningDate, step.dias) : null;
+    const desvio = (confirmada && projetadaPadrao) ? daysBetween(projetadaPadrao, data) : null;
+    marcos.push({ key:step.key, label:step.label, data, confirmada: !!confirmada,
+      dias: step.dias, baseLabel: anterior ? anterior.label : null, baseData: anterior ? anterior.data : null,
+      projetadaPadrao, desvio, canalExtra: step.key==='desembaraco' ? canalExtra : 0,
+      primeiro: i===0 });
     runningDate = data;
   });
 
   const ultimo = marcos[marcos.length-1];
   return { status: ultimo.confirmada ? 'confirmado' : 'previsto', marcos, dataFinal: ultimo.data,
-    chegadaConfirmada: chegadaInfo.confirmada, baseUsada: chegadaInfo.confirmada ? 'Chegada ao Brasil confirmada' : 'Chegada ao Brasil prevista' };
+    chegadaConfirmada: chegadaInfo.confirmada, baseUsada: chegadaInfo.confirmada ? 'Chegada ao Brasil confirmada' : 'Chegada ao Brasil prevista',
+    canal: extra.canalDesembaraco || '', canalExtra };
+}
+
+/* Popup "como chegamos nessa previsão" — linha do tempo etapa a etapa: o que já está confirmado,
+   o que é projeção, a base de cada cálculo e os dias úteis somados. Só leitura; recalcula a cada
+   abertura (nada é persistido). Abre por cima do modal do processo, sem fechá-lo. */
+function openPrevisaoEstoqueHistorico(p){
+  p = p || window.__editingProcess || window.__viewingProcess;
+  if(!p) return;
+  const pe = computePrevisaoEntradaEstoque(p);
+  const old = document.getElementById('previsao-estoque-overlay'); if(old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.id = 'previsao-estoque-overlay';
+  overlay.style.zIndex = 2100;
+  attachOverlayOutsideClose(overlay, ()=>overlay.remove());
+  let corpo;
+  if(pe.status==='sem_embarque' || pe.status==='sem_chegada_prevista'){
+    corpo = `<div class="form-hint">Ainda não há base para projetar: informe o <strong>Embarque Previsto</strong> e a <strong>Chegada Prevista ao Brasil</strong>. Depois disso a previsão aparece aqui, etapa por etapa.</div>`;
+  } else {
+    const hoje = todayStr();
+    const proximoIdx = pe.marcos.findIndex(m=>!m.confirmada);
+    const linhas = pe.marcos.map((m,i)=>{
+      const prox = i===proximoIdx;
+      let como;
+      if(m.confirmada){
+        como = 'Data real registrada no processo.';
+        if(m.desvio!==null && m.desvio!==0){
+          const a = Math.abs(m.desvio);
+          como += ` O prazo padrão projetava ${fmtDate(m.projetadaPadrao)}; aconteceu ${a} dia${a===1?'':'s'} ${m.desvio>0?'depois':'antes'}${m.desvio>0?' (as etapas seguintes foram empurradas)':' (as etapas seguintes foram adiantadas)'}.`;
+        } else if(m.desvio===0){
+          como += ' Bateu com o prazo padrão.';
+        }
+      } else if(m.primeiro){
+        como = `Chegada prevista informada no processo (${fmtDate(m.data)}) — ainda não confirmada.`;
+      } else {
+        const extraCanal = m.canalExtra ? ` (inclui +${m.canalExtra} do canal ${pe.canal})` : '';
+        como = m.dias===0
+          ? `Mesmo dia de ${m.baseLabel} (${fmtDate(m.baseData)}).`
+          : `${m.baseLabel} em ${fmtDate(m.baseData)} + ${m.dias} ${m.dias===1?'dia útil':'dias úteis'}${extraCanal}, sem contar sábados, domingos e feriados cadastrados.`;
+      }
+      const atrasada = !m.confirmada && m.data && m.data < hoje;
+      const cor = m.confirmada ? 'var(--ink-green-fg)' : (atrasada ? '#bd5e45' : 'var(--muted)');
+      const tag = m.confirmada ? 'confirmado' : (atrasada ? 'previsto · data já passou' : (prox ? 'próxima etapa' : 'previsto'));
+      return `
+        <div style="display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--border);">
+          <div style="width:22px; flex:none; text-align:center; font-weight:700; color:${cor};">${m.confirmada?'✓':'○'}</div>
+          <div style="flex:1; min-width:0;">
+            <div style="display:flex; justify-content:space-between; gap:10px; align-items:baseline;">
+              <strong style="font-size:13px;${prox?' color:var(--ink);':''}">${m.label}</strong>
+              <span style="font-size:13px; font-weight:600; white-space:nowrap;">${fmtDate(m.data)}</span>
+            </div>
+            <div style="font-size:11px; font-weight:700; color:${cor}; text-transform:uppercase; letter-spacing:.3px; margin-top:1px;">${tag}</div>
+            <div class="form-hint" style="margin-top:3px;">${como}</div>
+          </div>
+        </div>`;
+    }).join('');
+    const confirmados = pe.marcos.filter(m=>m.confirmada).length;
+    const ultimoReal = [...pe.marcos].reverse().find(m=>m.confirmada);
+    corpo = `
+      <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:12px;">
+        <div class="process-summary-card" style="flex:1; min-width:170px;">
+          <div class="process-summary-label">Entrada em estoque prevista</div>
+          <div class="process-summary-value">${fmtDate(pe.dataFinal)}</div>
+          <div class="process-summary-sub">${pe.status==='confirmado'?'Confirmada':'Projeção automática'}</div>
+        </div>
+        <div class="process-summary-card" style="flex:2; min-width:240px;">
+          <div class="process-summary-label">Como foi calculada</div>
+          <div class="form-hint" style="margin-top:4px;">Partimos de <strong>${pe.baseUsada.toLowerCase()}</strong>${ultimoReal?` e da última etapa real: <strong>${ultimoReal.label}</strong> em ${fmtDate(ultimoReal.data)}`:''}. As ${pe.marcos.length-confirmados} etapa(s) restantes somam dias úteis do prazo padrão, uma sobre a outra.${pe.canalExtra?` Canal <strong>${pe.canal}</strong> soma +${pe.canalExtra} dias úteis no desembaraço.`:''}</div>
+        </div>
+      </div>
+      <div>${linhas}</div>
+      <div class="form-hint" style="margin-top:10px;">Quando uma etapa é confirmada com a data real, ela vira a nova base e todas as seguintes são recalculadas.</div>`;
+  }
+  overlay.innerHTML = `
+    <div class="modal" style="max-width:640px;">
+      <div class="modal-header"><h2>Previsão de entrada em estoque — como chegamos nela</h2><button class="modal-close" onclick="document.getElementById('previsao-estoque-overlay').remove()">×</button></div>
+      <div class="modal-body">${corpo}</div>
+      <div class="modal-footer"><button class="btn" onclick="document.getElementById('previsao-estoque-overlay').remove()">Fechar</button></div>
+    </div>`;
+  document.body.appendChild(overlay);
 }
 
 function toggleProvHonorariosEdit(editMode){
@@ -5591,6 +5684,7 @@ function openProcessViewModal(id, event){
   if(event) event.stopPropagation();
   const p = state.processes.find(x=>x.id===id);
   if(!p) return;
+  window.__viewingProcess = p;
   const fornecedor = state.suppliers.find(s=>s.id===p.supplierId);
   const costs = computeCosts(p);
   const stages = getStagesForProcess(p);
@@ -5703,10 +5797,11 @@ function openProcessViewModal(id, event){
         <div class="view-readonly-note">Visualização somente leitura</div>
 
         <div class="process-summary-row has-4">
-          <div class="process-summary-card">
+          <div class="process-summary-card is-clickable" role="button" tabindex="0" title="Clique para ver como chegamos nessa previsão" onclick="openPrevisaoEstoqueHistorico(window.__viewingProcess)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPrevisaoEstoqueHistorico(window.__viewingProcess);}">
             <div class="process-summary-label">Previsão de Entrada em Estoque</div>
             <div class="process-summary-value">${previsaoEstoqueView.value}</div>
             <div class="process-summary-sub">${previsaoEstoqueView.sub}</div>
+            <div class="process-summary-link">Ver histórico da previsão →</div>
           </div>
           <div class="process-summary-card">
             <div class="process-summary-label">Valor FOB (USD)</div>
@@ -16302,6 +16397,7 @@ function openProcessModal(id){
                   </div>
                 </div>
                 <div class="form-hint" style="margin-top:-4px;">${pe.status==='confirmado'?'Confirmada':'Atualizada'} automaticamente a partir de: ${pe.baseUsada} — recalculada sozinha a cada mudança no processo.</div>
+                <div style="margin-top:8px;"><button type="button" class="btn" onclick="openPrevisaoEstoqueHistorico(window.__editingProcess)">Ver histórico da previsão</button></div>
                 <details class="prov-details" style="margin-top:8px;">
                   <summary>Ver projeção completa (${pe.marcos.length} marcos)</summary>
                   <div style="margin-top:4px;">${marcosHtml}</div>
