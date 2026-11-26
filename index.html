@@ -2435,6 +2435,18 @@ body.dark-mode .modal-process .tab-btn.active{color:#7fb8e8; background:rgba(127
 .modal-process .form-group input, .modal-process .form-group select{min-height:34px; padding:5px 10px; font-size:13px;}
 .modal-process .form-hint{font-size:11px; margin-top:3px;}
 
+/* Celular: o bloco REF do card usa a mesma receita do retângulo de etapa (ex.: EM TRÂNSITO),
+   na cor do fornecedor — degradê, borda e sombra iguais, texto branco. */
+@media (max-width:900px){
+  .process-ref-badge{
+    background:linear-gradient(135deg, var(--sup-color, #3D5068), color-mix(in srgb, var(--sup-color, #3D5068) 78%, black)) !important;
+    border:1px solid rgba(255,255,255,0.22);
+    border-radius:14px;
+    box-shadow:0 6px 16px rgba(15,27,45,0.14), inset 0 1px 0 rgba(255,255,255,0.16);
+  }
+  .process-ref-badge .ref-label{color:rgba(255,255,255,0.78);}
+  .process-ref-badge .ref-value{color:#fff;}
+}
 @media (max-width:480px){
   /* Ajuste fino só pros celulares mais estreitos (320–430px) — espaçamento mais enxuto e
      tipografia um pouco menor, sem deixar de seguir a hierarquia existente. */
@@ -10152,7 +10164,9 @@ function fornecedorNameHtml(fornecedor){
 
 function refBadgeHtml(p){
   const ref = p.ref || ('REF-'+p.id.slice(0,6).toUpperCase());
-  return `<div class="process-ref-badge"><span class="ref-label">Ref</span><span class="ref-value">${ref}</span></div>`;
+  const sup = (state.suppliers||[]).find(x=>x.id===p.supplierId);
+  const supCor = (sup && sup.color) || '#3D5068';
+  return `<div class="process-ref-badge" style="--sup-color:${supCor}"><span class="ref-label">Ref</span><span class="ref-value">${ref}</span></div>`;
 }
 function originModalMeta(p){
   const flag = countryFlag(p.origemPais);
