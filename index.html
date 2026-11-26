@@ -706,6 +706,24 @@ body.dark-mode .eye-btn:hover{border-color:var(--ink-blue-fg);}
 .prontidao-confirm-toggle input{width:13px; height:13px; margin:0; cursor:pointer; accent-color:var(--ink-green-fg);}
 .prontidao-confirm-toggle:has(input:checked){background:var(--ink-green-bg); border-color:var(--ink-green-fg); color:var(--ink-green-fg);}
 body.dark-mode .prontidao-confirm-toggle{background:rgba(255,255,255,0.04);}
+/* Dentro do formulário do processo, as regras genéricas de .form-group (label em caixa-alta e bloco;
+   input com largura total, padding e altura mínima) esticavam o chip e o checkbox — daí o "selo"
+   gigante e torto. Aqui o chip volta a ser compacto e o checkbox do tamanho normal. */
+.modal-process .form-group label.prontidao-confirm-toggle{
+  display:inline-flex; align-items:center; gap:7px; margin:8px 0 0; padding:5px 12px 5px 9px;
+  text-transform:none; letter-spacing:0; font-size:11.5px; font-weight:600; line-height:1.2;
+  width:fit-content; max-width:100%; border-radius:999px; background:var(--paper);
+  border:1px solid var(--border-strong); color:var(--muted); cursor:pointer;
+}
+.modal-process .form-group label.prontidao-confirm-toggle input[type="checkbox"]{
+  width:15px; height:15px; min-height:0; padding:0; margin:0; flex:none; background:none; border-radius:4px;
+  accent-color:var(--ink-green-fg); cursor:pointer;
+}
+.modal-process .form-group label.prontidao-confirm-toggle:has(input:checked){background:var(--ink-green-bg); border-color:var(--ink-green-fg); color:var(--ink-green-fg);}
+/* Subtítulo de grupo dentro da seção (Datas · Carga / Container) */
+.process-subhead{grid-column:1 / -1; display:flex; align-items:center; gap:10px; margin:2px 0 4px; font-size:10.5px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:var(--muted);}
+.process-subhead::after{content:''; flex:1; height:1px; background:var(--border);}
+.process-subhead:not(:first-child){margin-top:10px;}
 
 /* Botão "Acompanhar navio" (MarineTraffic) — vidro discreto, secundário (nunca a ação
    principal da tela), área clicável mínima de 40px de altura pra acessibilidade. */
@@ -1273,6 +1291,29 @@ body.dark-mode .stage-progress{color:#8C9BB5;}
 }
 .transit-card:hover{border-color:var(--border-strong); box-shadow:0 2px 10px rgba(15,27,45,0.06);}
 .transit-icon{font-size:26px; width:44px; text-align:center;}
+/* Faixa de datas-chave dos cards (ver cardDatesHtml) */
+.card-dates{display:flex; flex-wrap:wrap; gap:8px 0; margin:9px 0 4px;}
+.card-date{padding:0 18px; border-left:1px solid var(--border); min-width:0;}
+.card-date:first-child{padding-left:0; border-left:0;}
+.card-date-label{font-family:var(--font-text); font-size:9.5px; font-weight:700; letter-spacing:0.07em; text-transform:uppercase; color:var(--muted); white-space:nowrap;}
+.card-date-value{font-family:var(--font-display); font-size:14px; font-weight:650; color:var(--text); font-variant-numeric:tabular-nums; margin-top:1px; white-space:nowrap;}
+.card-date.is-key .card-date-value{font-size:15px; font-weight:700;}
+.card-date.is-empty .card-date-value{color:var(--muted); font-weight:500;}
+.card-date-sub{font-size:11px; font-weight:600; color:var(--muted); margin-top:1px;}
+.card-date.tone-soon .card-date-sub{color:#b7791f;}
+.card-date.tone-late .card-date-sub, .card-date.tone-late .card-date-value{color:#c0392b;}
+.card-date.tone-done .card-date-sub{color:#2f8f68;}
+.card-date.is-click{cursor:pointer; border-radius:8px; transition:background .15s;}
+.card-date.is-click:hover{background:rgba(31,58,91,0.06);}
+body.dark-mode .card-date.tone-soon .card-date-sub{color:#e0b04f;}
+body.dark-mode .card-date.tone-late .card-date-sub, body.dark-mode .card-date.tone-late .card-date-value{color:#f0705a;}
+body.dark-mode .card-date.tone-done .card-date-sub{color:#5cc99b;}
+@media (max-width:900px){
+  .card-dates{display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; margin:8px 0 2px;}
+  .card-date{padding:0; border-left:0;}
+  .card-date-value{font-size:13px;} .card-date.is-key .card-date-value{font-size:14px;}
+  .card-date-label{font-size:9px;}
+}
 .transit-dates{font-family:var(--font-text); font-size:12px; font-weight:450; line-height:1.45; color:var(--muted); margin-top:5px; display:flex; gap:14px; flex-wrap:wrap;}
 .transit-logi{font-family:var(--font-text); font-size:11.5px; font-weight:450; line-height:1.4; color:var(--text); margin-top:4px; display:flex; gap:12px; flex-wrap:wrap;}
 .transit-logi b{color:var(--muted); font-weight:600;}
@@ -2341,6 +2382,58 @@ body{overflow-x:hidden; max-width:100vw;}
   .attention-chip-hint{display:none;}
   .attention-details-btn{flex:1 1 100%; margin-left:0; padding:7px 12px; font-size:12px; border-radius:9px; min-height:34px;}
 }
+
+/* =====================================================================================
+   MODAL DE EDIÇÃO DO PROCESSO — TOPO COMPACTO + ABAS SEMPRE VISÍVEIS
+   Antes: banner alto, 3 cartões de resumo, aviso, cabeçalho de seção e o seletor de tipo (quebrando
+   em 2 linhas) ocupavam uma tela inteira antes do primeiro campo, e as 14 abas rolavam de lado.
+   Agora: tudo mais baixo, e as abas quebram em linhas (rótulos curtos + título completo ao passar
+   o mouse) — nenhuma rolagem lateral pra alcançar uma aba. Só afeta .modal-process. */
+.modal-process .process-modal-banner{padding:9px 18px; gap:11px;}
+.modal-process .process-modal-icon{width:34px; height:34px; border-radius:9px;}
+.modal-process .process-modal-icon svg{width:18px; height:18px;}
+.modal-process .process-modal-eyebrow{font-size:9px; margin-bottom:0;}
+.modal-process .process-modal-title{font-size:17px; margin-top:0;}
+.modal-process .process-modal-sub{font-size:11.5px; margin-top:0;}
+.modal-process .process-modal-phase-badge{padding:5px 12px; font-size:10px;}
+.modal-process .process-modal-banner .modal-close{width:28px; height:28px;}
+
+.modal-process .tabs{flex-wrap:wrap; overflow:visible; padding:5px 10px; gap:2px 0; justify-content:flex-start;}
+@media (max-width:980px){
+  .modal-process .process-summary-row{grid-template-columns:1fr 1fr;}
+  .modal-process .process-summary-row > .process-summary-card:first-child{grid-column:1 / -1;}
+}
+@media (max-width:900px){.modal-process .tabs{position:static;}}   /* no celular as abas ocupam várias linhas: não ficam fixas pra não comer a tela */
+.modal-process .tab-btn{min-height:32px; padding:0 7px; font-size:12px; border-radius:8px; white-space:nowrap;}
+.modal-process .tab-btn:hover{background:rgba(10,132,255,0.06);}
+.modal-process .tab-btn.active{background:rgba(10,132,255,0.11); color:#0a5fd1;}
+.modal-process .tab-btn.active::after{display:none;}
+body.dark-mode .modal-process .tab-btn.active{color:#7fb8e8; background:rgba(127,184,232,0.14);}
+.modal-process .tab-pane.active{padding:12px 18px 16px 18px;}
+
+.modal-process .process-summary-row{gap:10px; margin-bottom:10px;}
+.modal-process .process-summary-card{padding:8px 14px; border-radius:14px;}
+.modal-process .process-summary-label{margin-bottom:3px; font-size:9.5px;}
+.modal-process .process-summary-value{font-size:16px;}
+.modal-process .process-summary-card .process-summary-chip:not(#process-summary-chip-stage){display:none;}
+.modal-process .process-summary-progress-track{height:5px; margin-top:6px;}
+.modal-process .process-summary-progress-pct{font-size:10.5px; margin-top:3px;}
+.modal-process .process-summary-sub{font-size:11px; margin-top:2px;}
+.modal-process .process-phase-hint{padding:5px 12px; margin-bottom:10px; font-size:12px; border-radius:10px; gap:8px;}
+.modal-process .process-phase-hint svg{width:15px; height:15px;}
+
+.modal-process .process-section{padding:11px 14px; margin-bottom:10px; border-radius:16px;}
+.modal-process .process-section .section-rectangle{min-height:0; padding:7px 14px; margin-bottom:8px; border-radius:12px; gap:10px;}
+.modal-process .process-section .section-rectangle .rect-title{font-size:12px;}
+.modal-process .process-section .section-rectangle .rect-icon svg{width:15px; height:15px;}
+.modal-process .type-toggle{grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:1fr; padding:3px; border-radius:12px; margin-bottom:8px !important;}
+.modal-process .type-toggle button{min-height:30px; padding:5px 8px; font-size:12px; border-radius:9px;}
+
+.modal-process .process-grid-4, .modal-process .process-grid-2{gap:2px 14px;}
+.modal-process .process-grid-4 .form-group, .modal-process .process-grid-2 .form-group{margin-bottom:7px;}
+.modal-process .form-group label{font-size:10.5px; margin-bottom:3px;}
+.modal-process .form-group input, .modal-process .form-group select{min-height:34px; padding:5px 10px; font-size:13px;}
+.modal-process .form-hint{font-size:11px; margin-top:3px;}
 
 @media (max-width:480px){
   /* Ajuste fino só pros celulares mais estreitos (320–430px) — espaçamento mais enxuto e
@@ -6140,6 +6233,8 @@ function openProcessViewModal(id, event){
         ${containersHtml}
         </div>
 
+        ${itensViewHtml ? `<div class="readonly-section">${itensViewHtml}</div>` : ''}
+
         <div class="readonly-section">
         ${renderSectionRectangle({icon:svgFlagIcon(17), title:'Etapas', cls:'is-neutral', count:`${progressPctView}% concluído`})}
         ${etapasHtml}
@@ -6149,8 +6244,6 @@ function openProcessViewModal(id, event){
         ${renderSectionRectangle({icon:svgDocumentIcon(17), title:'Documentos', cls:'is-transit', count:`${Object.keys(p.docs||{}).filter(k=>p.docs[k]).length} documento(s)`})}
         ${docsHtml}
         </div>
-
-        ${itensViewHtml ? `<div class="readonly-section">${itensViewHtml}</div>` : ''}
 
         <div class="readonly-section">
         ${renderSectionRectangle({icon:svgMoneyIcon(17), title:'Custos', cls:'is-production', count:fmtBRL(costs.total)})}
@@ -15430,6 +15523,43 @@ function renderFinalizadosResults(){
   return `<div class="active-count-label">${list.length} processo(s)</div><div class="process-list">${list.map(p=>processCard(p)).join('')}</div>`;
 }
 
+/* FAIXA DE DATAS-CHAVE DOS CARDS — embarque, chegada, entrada em estoque etc. em "colunas" leves:
+   rótulo pequeno em caixa-alta, data em destaque e, embaixo, o prazo relativo ("em 5d",
+   "atrasada 3d", "há 12d") com cor só quando importa (âmbar ≤3d, vermelho atrasado, verde já
+   aconteceu). Item: {label, date|text, sub, tone, key, always, onclick}. Itens sem data somem,
+   exceto os marcados com always (aí aparece "—", porque falta de data também é informação). */
+function dateRelSub(date, mode){
+  if(!date) return {};
+  const d = daysBetween(todayStr(), date);
+  if(mode==='past' && d<=0) return d===0 ? {sub:'hoje', tone:'done'} : {sub:`há ${-d}d`, tone:'done'};
+  if(d<0) return {sub:`atrasada ${-d}d`, tone:'late'};
+  if(d===0) return {sub:'hoje', tone:'soon'};
+  return {sub:`em ${d}d`, tone: d<=3 ? 'soon' : ''};
+}
+function cardDatesHtml(items){
+  const list = items.filter(i=>i && (i.date || i.text || i.always));
+  if(!list.length) return '';
+  return `<div class="card-dates">${list.map(i=>{
+    const val = i.text || (i.date ? fmtDate(i.date) : '—');
+    const empty = !i.text && !i.date;
+    return `<div class="card-date ${i.key?'is-key':''} ${i.tone?'tone-'+i.tone:''} ${empty?'is-empty':''} ${i.onclick?'is-click':''}"${i.onclick?` onclick="event.stopPropagation(); ${i.onclick}" title="${i.title||''}"`:''}>
+      <div class="card-date-label">${i.label}</div>
+      <div class="card-date-value">${val}</div>
+      ${i.sub ? `<div class="card-date-sub">${i.sub}</div>` : ''}
+    </div>`;
+  }).join('')}</div>`;
+}
+function estoqueDateItem(p){
+  try{
+    const pe = computePrevisaoEntradaEstoque(p);
+    if(!pe || !pe.dataFinal) return null;
+    const rel = dateRelSub(pe.dataFinal, 'pending');
+    return { label:'Entrada em estoque', date:pe.dataFinal, key:true,
+      sub: (pe.status==='confirmado' ? 'confirmada' : 'previsão') + (rel.sub ? ' · '+rel.sub : ''),
+      tone: rel.tone==='late' ? 'late' : '',
+      onclick:`openPrevisaoEstoqueHistorico(state.processes.find(x=>x.id==='${p.id}'))`, title:'Ver como chegamos nessa previsão' };
+  }catch(e){ return null; }
+}
 function processCard(p, note){
   const stages = getStagesForProcess(p);
   const info = stageInfoFor(p, p.status);
@@ -15451,6 +15581,16 @@ function processCard(p, note){
   if(extra.numeroDUIMP) cardInfoParts.push(`<span><b>DUIMP</b> ${extra.numeroDUIMP}</span>`);
   if(extra.canalDesembaraco) cardInfoParts.push(`<span><b>Canal</b> ${extra.canalDesembaraco}</span>`);
   const cardInfoHtml = cardInfoParts.length ? `<div class="process-meta" style="margin-top:2px;">${cardInfoParts.join(' &nbsp;·&nbsp; ')}</div>` : '';
+  const bucketNow = getBucket(p);
+  const chegBr = getChegadaBrasilInfo(p);
+  const embDate = p.dataEmbarqueReal || '';
+  const cardDatesBlock = cardDatesHtml([
+    { label:'Embarque', date:embDate, always:true, ...dateRelSub(embDate, (embDate && daysBetween(todayStr(), embDate)<=0) ? 'past' : 'pending') },
+    chegBr.confirmada
+      ? { label:'Chegada ao Brasil', date:chegBr.data, key:true, ...dateRelSub(chegBr.data,'past') }
+      : { label:'Chegada prevista', date:p.chegadaPrevista, key:true, always:true, ...dateRelSub(p.chegadaPrevista,'pending') },
+    (bucketNow==='entregue'||bucketNow==='finalizados') ? null : estoqueDateItem(p)
+  ]);
 
   return `
   <div class="process-card ${getProcessAlerts(p).length?'has-alert':''}" onclick="openProcessCardClick('${p.id}')">
@@ -15461,6 +15601,7 @@ function processCard(p, note){
       ${p.tipo==='temporaria'?'<div class="process-badge-temp">Admissão Temp.</div>':p.tipo==='courier'?'<div class="process-badge-temp">Courier Expresso</div>':''}
       <div class="process-meta">${fornecedorNameHtml(fornecedor)} · ${originModalMeta(p)}</div>
       ${cardInfoHtml}
+      ${cardDatesBlock}
       <div class="process-track">${trackHtml}</div>
       <div class="progress-pct">${Math.round(processProgressRatio(p)*100)}% concluído</div>
       ${note?`<div class="step-note">${note}</div>`:''}
@@ -15469,7 +15610,6 @@ function processCard(p, note){
     <div class="process-side">
       ${p.fob ? `<div class="stat-chip"><span class="stat-chip-value">${fmtUSD(parseFloat(p.fob))}</span></div>` : ''}
       <div class="stat-chip stat-chip-secondary"><span class="stat-chip-value">${fmtBRL(costs.total)}</span></div>
-      <div class="process-eta">Chegada: ${fmtDate(p.chegadaPrevista)}</div>
     </div>
   </div>`;
 }
@@ -15496,10 +15636,13 @@ function producaoCard(p){
     <div>
       <h3 style="font-size:15px;font-weight:600;">${p.produto||'Sem descrição'}<span class="phase-mini">${stageInfoFor(p,p.status).label.replace(/^Fase \d+ · /,'')}</span></h3>
       <div class="process-meta">${fornecedorNameHtml(fornecedor)} · ${originModalMeta(p)}</div>
-      <div class="transit-dates">
-        <span>Pedido: ${fmtDate(p.dataPedido)}</span>
-        <span>Prontidão prevista: ${fmtDate(p.prontidao)}</span>
-      </div>
+      ${cardDatesHtml([
+        { label:'Pedido', date:p.dataPedido },
+        { label:'Prontidão prevista', date:p.prontidao, key:true, always:true, ...dateRelSub(p.prontidao,'pending') },
+        { label:'Embarque previsto', date:p.dataEmbarqueReal, ...dateRelSub(p.dataEmbarqueReal,'pending') },
+        { label:'Chegada prevista', date:p.chegadaPrevista, ...dateRelSub(p.chegadaPrevista,'pending') },
+        estoqueDateItem(p)
+      ])}
       <div class="process-track" style="margin-top:8px;">${trackHtml}</div>
       ${renderAlertBanner(p)}
     </div>
@@ -15530,11 +15673,12 @@ function aguardandoEmbarqueCard(p){
     <div>
       <h3 style="font-size:15px;font-weight:600;">${p.produto||'Sem descrição'}</h3>
       <div class="process-meta">${fornecedorNameHtml(fornecedor)} · ${originModalMeta(p)}</div>
-      <div class="transit-dates">
-        <span>Prontidão: ${fmtDate(p.prontidao)}</span>
-        <span>Embarque previsto: ${fmtDate(embarque)}</span>
-        <span>Chegada prevista: ${fmtDate(p.chegadaPrevista)}</span>
-      </div>
+      ${cardDatesHtml([
+        { label:'Prontidão', date:p.prontidao },
+        { label:'Embarque previsto', date:embarque, key:true, always:true, ...dateRelSub(embarque,'pending') },
+        { label:'Chegada prevista', date:p.chegadaPrevista, key:true, always:true, ...dateRelSub(p.chegadaPrevista,'pending') },
+        estoqueDateItem(p)
+      ])}
       ${logiParts.length?`<div class="transit-logi">${logiParts.join('')}</div>`:''}
       ${renderAlertBanner(p)}
     </div>
@@ -15557,8 +15701,11 @@ function desembaracoCard(p){
      Aduaneira), não só uma "Chegada" genérica. */
   const chegadaBrasilInfo = getChegadaBrasilInfo(p);
   const chegadaRecintoInfo = getChegadaRecintoInfo(p);
-  if(chegadaBrasilInfo.data) infoParts.push(`<span><b>Chegada ao Brasil:</b> ${fmtDate(chegadaBrasilInfo.data)}${chegadaBrasilInfo.local?` · ${chegadaBrasilInfo.local}`:''}</span>`);
-  if(chegadaRecintoInfo.data) infoParts.push(`<span><b>Chegada no recinto:</b> ${fmtDate(chegadaRecintoInfo.data)}${chegadaRecintoInfo.local?` · ${chegadaRecintoInfo.local}`:''}</span>`);
+  const desembDatesHtml = cardDatesHtml([
+    { label:'Chegada ao Brasil', date:chegadaBrasilInfo.data, ...dateRelSub(chegadaBrasilInfo.data,'past'), ...(chegadaBrasilInfo.local?{sub:`${dateRelSub(chegadaBrasilInfo.data,'past').sub||''}${dateRelSub(chegadaBrasilInfo.data,'past').sub?' · ':''}${chegadaBrasilInfo.local}`}:{}) },
+    { label:'Chegada no recinto', date:chegadaRecintoInfo.data, key:true, ...dateRelSub(chegadaRecintoInfo.data,'past'), ...(chegadaRecintoInfo.local?{sub:`${dateRelSub(chegadaRecintoInfo.data,'past').sub||''}${dateRelSub(chegadaRecintoInfo.data,'past').sub?' · ':''}${chegadaRecintoInfo.local}`}:{}) },
+    estoqueDateItem(p)
+  ]);
   if(extra.numeroDUIMP) infoParts.push(`<span><b>DUIMP:</b> ${extra.numeroDUIMP}</span>`);
   if(extra.canalDesembaraco) infoParts.push(`<span><b>Canal:</b> ${canalBadgeHtml(extra.canalDesembaraco)}</span>`);
   if(extra.despachante) infoParts.push(`<span><b>Despachante:</b> ${extra.despachante}</span>`);
@@ -15576,6 +15723,7 @@ function desembaracoCard(p){
     <div>
       <h3 style="font-size:15px;font-weight:600;"><img src="${DESEMBARACO_ICON}" alt="" style="width:16px;height:16px;object-fit:contain;vertical-align:-3px;margin-right:5px;">${p.produto||'Sem descrição'}</h3>
       <div class="process-meta">${fornecedorNameHtml(fornecedor)} · ${originModalMeta(p)}</div>
+      ${desembDatesHtml}
       ${infoParts.length?`<div class="transit-logi">${infoParts.join('')}</div>`:''}
       <div class="step-note">${statusText}</div>
       ${pendingHtml}
@@ -15593,8 +15741,12 @@ function transferenciaCard(p){
   const chegadaInfo = getChegadaBrasilInfo(p);
   const recintoInfo = getChegadaRecintoInfo(p);
   const infoParts = [];
-  if(chegadaInfo.data) infoParts.push(`<span><b>Chegada ao Brasil:</b> ${fmtDate(chegadaInfo.data)}${chegadaInfo.local?` · ${chegadaInfo.local}`:''}</span>`);
-  if(recintoInfo.local) infoParts.push(`<span><b>Recinto de desembaraço:</b> ${recintoInfo.local}</span>`);
+  const relCheg = dateRelSub(chegadaInfo.data,'past');
+  const transfDatesHtml = cardDatesHtml([
+    { label:'Chegada ao Brasil', date:chegadaInfo.data, ...relCheg, ...(chegadaInfo.local?{sub:`${relCheg.sub||''}${relCheg.sub?' · ':''}${chegadaInfo.local}`}:{}) },
+    recintoInfo.local ? { label:'Recinto de desembaraço', text:recintoInfo.local, key:true } : null,
+    estoqueDateItem(p)
+  ]);
   const posicao = getPosicaoAtualTexto(p) || '';
   return `
   <div class="transit-card ${getProcessAlerts(p).length?'has-alert':''}" onclick="openProcessCardClick('${p.id}')">
@@ -15603,6 +15755,7 @@ function transferenciaCard(p){
     <div>
       <h3 style="font-size:15px;font-weight:600;">${p.produto||'Sem descrição'}</h3>
       <div class="process-meta">${fornecedorNameHtml(fornecedor)} · ${originModalMeta(p)}</div>
+      ${transfDatesHtml}
       ${infoParts.length?`<div class="transit-logi">${infoParts.join('')}</div>`:''}
       <div class="step-note">${posicao}</div>
       ${renderAlertBanner(p)}
@@ -15634,11 +15787,12 @@ function transitoCard(p){
     <div>
       <h3 style="font-size:15px;font-weight:600;">${p.produto||'Sem descrição'}</h3>
       <div class="process-meta">${fornecedorNameHtml(fornecedor)} · ${originModalMeta(p)}</div>
-      <div class="transit-dates">
-        <span>Embarque: ${fmtDate(embarque)}</span>
-        <span>Chegada prevista: ${fmtDate(chegada)}</span>
-        ${totalDays!==null?`<span>Trânsito total: ${totalDays}d</span>`:''}
-      </div>
+      ${cardDatesHtml([
+        { label:'Embarque', date:embarque, always:true, ...dateRelSub(embarque, (embarque && daysBetween(todayStr(), embarque)<=0) ? 'past' : 'pending') },
+        { label:'Chegada prevista', date:chegada, key:true, always:true, ...dateRelSub(chegada,'pending') },
+        totalDays!==null ? { label:'Trânsito total', text:`${totalDays} dias` } : null,
+        estoqueDateItem(p)
+      ])}
       ${logiParts.length?`<div class="transit-logi">${logiParts.join('')}</div>`:''}
       ${renderAlertBanner(p)}
     </div>
@@ -16158,6 +16312,8 @@ function onProcessContainerFieldChange(){
 function onModalChange(val){
   window.__editingProcess.modal = val;
   document.getElementById('containers-qty-wrap').style.display = val==='aereo' ? 'none' : 'block';
+  ['container-tamanho-wrap','container-tipo-wrap'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display = val==='aereo' ? 'none' : 'block'; });
+  const contSub = document.getElementById('containers-subhead'); if(contSub) contSub.style.display = val==='aereo' ? 'none' : 'flex';
   document.getElementById('aereo-fields-wrap').style.display = val==='aereo' ? 'block' : 'none';
   document.getElementById('maritimo-fields-wrap').style.display = val==='aereo' ? 'none' : 'block';
   const dtaWrap = document.getElementById('dta-field-wrap');
@@ -16537,17 +16693,17 @@ function openProcessModal(id){
           <button class="tab-btn active" data-tab="geral" onclick="switchTab('geral')">Visão Geral</button>
           <button class="tab-btn" data-tab="etapas" onclick="switchTab('etapas')">Etapas</button>
           <button class="tab-btn" data-tab="itens" onclick="switchTab('itens')">Itens</button>
-          <button class="tab-btn" data-tab="preanalise" onclick="switchTab('preanalise')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px; margin-right:3px;"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M15 2v5h5"/><path d="M8 13h8M8 17h5"/></svg> Pré-Análise Tributária</button>
+          <button class="tab-btn" data-tab="preanalise" title="Pré-Análise Tributária" onclick="switchTab('preanalise')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px; margin-right:2px;"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M15 2v5h5"/><path d="M8 13h8M8 17h5"/></svg> Pré-Análise</button>
           <button class="tab-btn" data-tab="custos" onclick="switchTab('custos')">Custos</button>
           <button class="tab-btn" data-tab="provisionamento" onclick="switchTab('provisionamento')">Provisionamento</button>
           <button class="tab-btn" data-tab="docs" onclick="switchTab('docs')">Documentos</button>
           <button class="tab-btn" data-tab="desempenho" onclick="switchTab('desempenho')">Desempenho</button>
           <button class="tab-btn" data-tab="historico" onclick="switchTab('historico')">Histórico</button>
           <button class="tab-btn" data-tab="emails" onclick="switchTab('emails')">E-mails</button>
-          <button class="tab-btn" data-tab="memoria" onclick="switchTab('memoria')">Memória de Cálculo da NF</button>
+          <button class="tab-btn" data-tab="memoria" title="Memória de Cálculo da NF" onclick="switchTab('memoria')">Memória de Cálculo</button>
           <button class="tab-btn" data-tab="custoimp" onclick="switchTab('custoimp')">Custo de Importação</button>
           <button class="tab-btn" data-tab="lotes" onclick="switchTab('lotes')">Lotes</button>
-          <button class="tab-btn" data-tab="duimp" onclick="switchTab('duimp')">Portal Único / DUIMP</button>
+          <button class="tab-btn" data-tab="duimp" title="Portal Único / DUIMP" onclick="switchTab('duimp')">DUIMP</button>
         </div>
 
         <div class="tab-pane active" id="tab-geral">
@@ -16683,6 +16839,7 @@ function openProcessModal(id){
           <div class="process-section">
             ${renderSectionRectangle({icon:svgCalendarIcon(17), title:'Datas Importantes &amp; Carga / Container', cls:'is-neutral'})}
             <div class="process-grid-4">
+              <div class="process-subhead">Datas</div>
               <div class="form-group"><label>Data do Pedido</label><input type="date" id="f-datapedido" value="${p.dataPedido||''}"></div>
               <div class="form-group">
                 <label>Prontidão da Carga</label>
@@ -16694,6 +16851,7 @@ function openProcessModal(id){
               </div>
               <div class="form-group"><label>${isEmbarqueConfirmado(p) ? 'Embarque Confirmado' : 'Embarque Previsto'}</label><input type="date" id="f-dataembarquereal" value="${p.dataEmbarqueReal||''}"><div class="form-hint">Vira "Confirmado" quando a etapa "Embarque confirmado" (Fase 4) é marcada e a data já chegou.</div></div>
               <div class="form-group"><label>${isChegadaConfirmada(p) ? 'Chegada Confirmada' : 'Chegada Prevista'}</label><input type="date" id="f-chegada" value="${p.chegadaPrevista||''}"><div class="form-hint">${isChegadaConfirmada(p) ? `Chegada ao Brasil confirmada em ${fmtDate(getChegadaBrasilInfo(p).data||(p.extra||{}).dataChegadaBetim)} pela etapa "${p.modal==='aereo'?'Chegada e presença':'Navio Atracado no Porto'}" (Fase 6). Este campo continua guardando a previsão original, editável se precisar ajustar.` : 'Vira "Confirmada" quando a chegada ao Brasil é confirmada na Fase 6.'}</div></div>
+              <div class="process-subhead" id="containers-subhead" style="display:${p.modal==='aereo'?'none':'flex'};">Carga / Container</div>
               <div class="form-group" id="containers-qty-wrap" style="display:${p.modal==='aereo'?'none':'block'};"><label>Quantidade de Containers</label><input type="number" min="0" id="f-containers" value="${p.containersQty||''}" placeholder="Ex: 2" oninput="onContainersQtyChange(this.value)"></div>
               <div class="form-group" id="container-tamanho-wrap" style="display:${p.modal==='aereo'?'none':'block'};">
                 <label>Tamanho do Container</label>
