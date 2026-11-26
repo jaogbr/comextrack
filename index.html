@@ -326,7 +326,38 @@ body.dark-mode .topbar-account-dropdown .sidebar-switch-divider{background:rgba(
   .pill-save{font-size:0; color:#4cc38a; display:flex; align-items:center; padding:0 6px; flex-shrink:0;}
   .pill-save svg{width:14px; height:14px;}
 }
-@media (max-width:900px){ .sidebar-layout-btn{display:none;} }
+/* Cápsula mobile (embaixo) — escondida no desktop */
+.nav-pill-mobile-wrap{display:none;}
+@media (max-width:900px){
+  .sidebar-layout-btn{display:none;}
+  .mobile-hamburger-btn{display:none !important;}   /* o "Menu" da cápsula já abre o drawer */
+  body.sidebar-mobile-locked .global-topbar{z-index:1;}   /* gaveta aberta fica por cima do cabeçalho fixo */
+  main, main.main-collapsed{padding-bottom:92px;}
+  .nav-pill-mobile-wrap{
+    display:flex; position:fixed; left:0; right:0; bottom:calc(12px + env(safe-area-inset-bottom, 0px));
+    justify-content:center; padding:0 14px; z-index:250; pointer-events:none;
+  }
+  .mpill{
+    pointer-events:auto; display:flex; align-items:center; gap:4px; padding:6px; max-width:100%;
+    border-radius:999px; background:rgba(26,29,36,0.95); border:1px solid rgba(255,255,255,0.10);
+    -webkit-backdrop-filter:blur(16px) saturate(140%); backdrop-filter:blur(16px) saturate(140%);
+    box-shadow:0 14px 34px rgba(8,14,26,0.40), 0 2px 6px rgba(8,14,26,0.25);
+  }
+  .mpill-item{
+    display:flex; align-items:center; justify-content:center; height:44px; min-width:44px; padding:0 12px; border:0; border-radius:999px;
+    background:transparent; color:#c3ccda; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; flex-shrink:0;
+    -webkit-tap-highlight-color:transparent; transition:background .15s, color .15s;
+  }
+  .mpill-item:active{background:rgba(255,255,255,0.14);}
+  .mpill-icon{display:flex; align-items:center; justify-content:center; font-size:22px; line-height:1;}
+  .mpill-icon svg{width:20px; height:20px;}
+  .mpill-label{display:none;}
+  .mpill-item.active{background:#fff; color:#12161d; padding:0 16px;}
+  .mpill-item.active .mpill-label{display:inline; margin-left:8px;}
+  .mpill-new{background:linear-gradient(135deg,#2d6cdf,#1f4fb0); color:#fff; min-width:48px; padding:0;}
+  .mpill-new .mpill-icon{font-size:26px; font-weight:300;}
+  .mpill-item:last-child .mpill-label{display:none;}
+}
 main{flex:1; min-width:0; display:flex; flex-direction:column; margin-left:278px; transition:margin-left 0.22s ease;}
 main.main-collapsed{margin-left:76px;}
 
@@ -10999,6 +11030,7 @@ function render(){
   document.body.classList.toggle('navlayout-pill', navLayout==='pill');
   app.innerHTML = `
     ${renderNavPillHtml()}
+    ${renderNavPillMobileHtml()}
     <aside class="sidebar ${sidebarCollapsed?'collapsed':''}" id="app-sidebar" style="background-image:url('${SIDEBAR_SHIP_IMG}');">
       <button type="button" class="sidebar-collapse-btn" onclick="toggleSidebarCollapse()" title="${sidebarCollapsed?'Expandir menu':'Recolher menu'}">${svgSidebarCollapseIcon()}</button>
       <button type="button" class="sidebar-mobile-close" onclick="closeSidebarMobile()" title="Fechar menu" aria-label="Fechar menu">${svgCloseIcon(16)}</button>
@@ -11245,6 +11277,21 @@ function renderNavPillHtml(){
         ${hasAnyEditAccess() ? `<button type="button" class="pill-item pill-new" onclick="openProcessModal()" title="Novo Processo" aria-label="Novo Processo"><span class="pill-icon">+</span><span class="pill-label">Novo Processo</span></button>` : ''}
         <span class="pill-save" id="pill-save-indicator" title="Dados salvos">${svgCheckInline()}</span>
         <button type="button" class="pill-item pill-layout" onclick="toggleNavLayout()" title="Voltar ao painel lateral" aria-label="Voltar ao painel lateral"><span class="pill-icon">${svgSidebarLayoutIcon()}</span><span class="pill-label">Painel lateral</span></button>
+      </nav>
+    </div>`;
+}
+/* Cápsula do CELULAR — fixa na parte de baixo, só com o essencial (Painel, Processos, Follow-up,
+   Novo Processo) + "Menu", que abre o drawer com todas as abas. Respeita as permissões (canView). */
+function renderNavPillMobileHtml(){
+  const quick = [{key:'dashboard',label:'Painel'},{key:'processos',label:'Processos'},{key:'followup',label:'Follow-up'}].filter(i=>canView(i.key));
+  const itemsHtml = quick.map(i=>`<button type="button" class="mpill-item ${currentView===i.key?'active':''}" onclick="setView('${i.key}')" aria-label="${i.label}"><span class="mpill-icon">${svgNavIcon(i.key)}</span><span class="mpill-label">${i.label}</span></button>`).join('');
+  const novo = hasAnyEditAccess() ? `<button type="button" class="mpill-item mpill-new" onclick="openProcessModal()" aria-label="Novo Processo"><span class="mpill-icon">+</span></button>` : '';
+  return `
+    <div class="nav-pill-mobile-wrap">
+      <nav class="mpill" aria-label="Navegação principal">
+        ${itemsHtml}
+        ${novo}
+        <button type="button" class="mpill-item" onclick="toggleSidebarMobile()" aria-label="Menu completo"><span class="mpill-icon">${svgHamburgerIcon(18)}</span><span class="mpill-label">Menu</span></button>
       </nav>
     </div>`;
 }
