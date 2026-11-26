@@ -339,9 +339,8 @@ body.dark-mode .topbar-account-dropdown .sidebar-switch-divider{background:rgba(
   }
   .mpill{
     pointer-events:auto; display:flex; align-items:center; gap:4px; padding:6px; max-width:100%;
-    border-radius:999px; background:rgba(26,29,36,0.95); border:1px solid rgba(255,255,255,0.10);
-    -webkit-backdrop-filter:blur(16px) saturate(140%); backdrop-filter:blur(16px) saturate(140%);
-    box-shadow:0 14px 34px rgba(8,14,26,0.40), 0 2px 6px rgba(8,14,26,0.25);
+    border-radius:999px; background:rgb(26,29,36); border:1px solid rgba(255,255,255,0.10);
+    box-shadow:none;   /* sem sombra no celular: ela ficava cortada na borda inferior da tela */
   }
   .mpill-item{
     display:flex; align-items:center; justify-content:center; height:44px; min-width:44px; padding:0 12px; border:0; border-radius:999px;
@@ -2311,6 +2310,36 @@ body{overflow-x:hidden; max-width:100vw;}
   .modal-view .modal-footer{flex-direction:row; padding:8px 10px; gap:8px; align-items:center;}
   .modal-view .modal-footer .btn, .modal-view .modal-footer button{flex:1; width:auto; min-height:36px; padding:7px 10px; font-size:12.5px;}
   .modal-view .modal-footer .btn-pdf{order:2;}
+}
+
+/* =====================================================================================
+   PAINEL NO CELULAR — cartões de KPI e bloco ATENÇÃO compactos (consumiam ~uma tela inteira).
+   KPIs: 3 por linha (2 linhas pros 6 cartões), ícone + número lado a lado e o rótulo embaixo.
+   ATENÇÃO: cabeçalho enxuto, os três avisos lado a lado e botão em linha própria, sem alterar nada
+   de informação. Desktop intocado. */
+@media (max-width:900px){
+  main.view-dashboard .kpi-row{grid-template-columns:repeat(3,1fr); gap:8px; margin-top:2px; margin-bottom:12px;}
+  main.view-dashboard .kpi-row .kpi-card{
+    display:grid; grid-template-columns:auto 1fr; grid-template-areas:"icon value" "label label";
+    align-items:center; column-gap:6px; row-gap:4px; padding:9px 10px; border-radius:14px; min-width:0;
+  }
+  main.view-dashboard .kpi-row .kpi-icon-circle{grid-area:icon; width:26px; height:26px; font-size:12px;}
+  main.view-dashboard .kpi-row .kpi-icon-circle svg{width:14px; height:14px;}
+  main.view-dashboard .kpi-row .kpi-value{grid-area:value; font-size:21px; text-align:right; line-height:1;}
+  main.view-dashboard .kpi-row .kpi-label{grid-area:label; font-size:8.5px; line-height:1.2; letter-spacing:0.01em; overflow-wrap:anywhere;}
+
+  .attention-area{padding:10px 12px; margin-bottom:12px; border-radius:14px; gap:8px 10px;}
+  .attention-area > svg{width:24px; height:24px; flex-shrink:0;}
+  .attention-body{flex:1; min-width:0; gap:1px;}
+  .attention-label{font-size:14px;}
+  .attention-sub{font-size:10px; white-space:normal;}
+  .attention-chips{flex:1 1 100%; display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px;}
+  .attention-chip{min-width:0; padding:7px 9px; gap:6px; border-radius:10px;}
+  .attention-chip > svg{width:16px; height:16px; flex-shrink:0;}
+  .attention-chip-num{font-size:16px;}
+  .attention-chip-label{font-size:9.5px; line-height:1.15;}
+  .attention-chip-hint{display:none;}
+  .attention-details-btn{flex:1 1 100%; margin-left:0; padding:7px 12px; font-size:12px; border-radius:9px; min-height:34px;}
 }
 
 @media (max-width:480px){
