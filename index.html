@@ -303,19 +303,19 @@ body.dark-mode .topbar-account-dropdown .sidebar-switch-divider{background:rgba(
   body.navlayout-pill .nav-pill-wrap{display:flex; position:fixed; top:12px; left:0; right:0; justify-content:center; z-index:950; pointer-events:none; padding:0 16px;}
   .nav-pill{
     pointer-events:auto; display:flex; align-items:center; gap:3px; padding:7px 9px; max-width:100%;
-    border-radius:999px; background:rgba(26,29,36,0.94); border:1px solid rgba(255,255,255,0.10);
-    -webkit-backdrop-filter:blur(16px) saturate(140%); backdrop-filter:blur(16px) saturate(140%);
-    box-shadow:0 14px 34px rgba(8,14,26,0.34), 0 2px 6px rgba(8,14,26,0.22);
+    border-radius:999px; background:linear-gradient(135deg, rgba(120,128,142,0.62), rgba(84,92,106,0.56)); border:1px solid rgba(255,255,255,0.32);
+    -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%);
+    box-shadow:0 12px 30px rgba(8,14,26,0.20), inset 0 1px 0 rgba(255,255,255,0.35);
   }
   .pill-logo{height:30px; width:auto; max-width:92px; object-fit:contain; margin:0 8px 0 6px; cursor:pointer; flex-shrink:0;}
-  .pill-sep{width:1px; height:22px; background:rgba(255,255,255,0.14); margin:0 5px; flex-shrink:0;}
+  .pill-sep{width:1px; height:22px; background:rgba(255,255,255,0.30); margin:0 5px; flex-shrink:0;}
   .pill-item{
     position:relative; display:flex; align-items:center; gap:0; height:38px; padding:0 11px; border:0; border-radius:999px;
-    background:transparent; color:#c3ccda; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; flex-shrink:0;
+    background:transparent; color:#eef2f8; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; flex-shrink:0;
     transition:background .15s, color .15s;
   }
-  .pill-item:hover{background:rgba(255,255,255,0.10); color:#fff;}
-  .pill-item.active{background:#fff; color:#12161d; padding:0 15px;}
+  .pill-item:hover{background:rgba(255,255,255,0.20); color:#fff;}
+  .pill-item.active{background:rgba(255,255,255,0.92); color:#12161d; padding:0 15px; box-shadow:0 2px 8px rgba(8,14,26,0.14);}
   .pill-icon{display:flex; align-items:center; justify-content:center; font-size:18px; line-height:1;}
   .pill-icon svg{width:17px; height:17px;}
   .pill-label{max-width:0; overflow:hidden; opacity:0; transition:max-width .22s ease, opacity .18s ease, margin .22s ease;}
@@ -339,19 +339,20 @@ body.dark-mode .topbar-account-dropdown .sidebar-switch-divider{background:rgba(
   }
   .mpill{
     pointer-events:auto; display:flex; align-items:center; gap:4px; padding:6px; max-width:100%;
-    border-radius:999px; background:rgb(26,29,36); border:1px solid rgba(255,255,255,0.10);
-    box-shadow:none;   /* sem sombra no celular: ela ficava cortada na borda inferior da tela */
+    border-radius:999px; background:linear-gradient(135deg, rgba(120,128,142,0.66), rgba(84,92,106,0.60)); border:1px solid rgba(255,255,255,0.32);
+    -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,0.35);   /* sem sombra no celular: ela ficava cortada na borda inferior da tela */
   }
   .mpill-item{
     display:flex; align-items:center; justify-content:center; height:44px; min-width:44px; padding:0 12px; border:0; border-radius:999px;
-    background:transparent; color:#c3ccda; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; flex-shrink:0;
+    background:transparent; color:#eef2f8; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; flex-shrink:0;
     -webkit-tap-highlight-color:transparent; transition:background .15s, color .15s;
   }
   .mpill-item:active{background:rgba(255,255,255,0.14);}
   .mpill-icon{display:flex; align-items:center; justify-content:center; font-size:22px; line-height:1;}
   .mpill-icon svg{width:20px; height:20px;}
   .mpill-label{display:none;}
-  .mpill-item.active{background:#fff; color:#12161d; padding:0 16px;}
+  .mpill-item.active{background:rgba(255,255,255,0.92); color:#12161d; padding:0 16px;}
   .mpill-item.active .mpill-label{display:inline; margin-left:8px;}
   .mpill-new{background:linear-gradient(135deg,#2d6cdf,#1f4fb0); color:#fff; min-width:48px; padding:0;}
   .mpill-new .mpill-icon{font-size:26px; font-weight:300;}
@@ -1224,6 +1225,11 @@ body.dark-mode .followup-narrative-row td{background:rgba(255,255,255,0.03);}
 .item-row .item-pn-link:hover{border-bottom-color:var(--muted); color:var(--navy-fg);}
 .item-row .item-desc{font-size:12px;}
 .item-autocomplete-wrap{position:relative;}
+.bulk-pn-panel{margin:-4px 0 14px 0; padding:12px 14px; border:1px solid var(--border-strong); border-radius:12px; background:var(--paper);}
+.bulk-pn-title{font-weight:700; font-size:13px; margin-bottom:6px;}
+.bulk-pn-panel textarea{width:100%; box-sizing:border-box; padding:9px 11px; border:1px solid var(--border-strong); border-radius:8px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12.5px; line-height:1.5; resize:vertical; background:#fff;}
+.bulk-pn-actions{display:flex; gap:8px; margin-top:9px;}
+
 .item-autocomplete-list{position:absolute; top:100%; left:0; right:0; background:var(--card); border:1px solid var(--border-strong); border-radius:6px; box-shadow:0 8px 20px rgba(0,0,0,0.15); max-height:220px; overflow-y:auto; z-index:20;}
 .item-autocomplete-option{padding:8px 11px; cursor:pointer; font-size:12.5px; border-bottom:1px solid var(--border);}
 .item-autocomplete-option:hover{background:var(--paper);}
@@ -7610,6 +7616,97 @@ async function selectItemProduct(i){
   renderLotesTab(); // novo PN pode ter regra de extração configurada — refaz a checagem
   renderPreAnaliseTab();
   await autoPersistCurrentProcess();
+}
+
+/* ADICIONAR VÁRIOS PN DE UMA VEZ — cada linha vira um item do processo, montado exatamente como
+   o item adicionado um a um (selectItemProduct): snapshot do cadastro do Banco de Itens, valor
+   unitário usado = valor do cadastro (ou o informado na linha), quantidade informada (padrão 1).
+   PN que não existe no Banco de Itens NÃO é criado aqui: fica de fora e é listado no relatório,
+   pra não poluir o cadastro com PN digitado errado. */
+function toggleBulkPNPanel(force){
+  const el = document.getElementById('bulk-pn-panel'); if(!el) return;
+  const show = force===undefined ? el.style.display==='none' : !!force;
+  el.style.display = show ? 'block' : 'none';
+  if(show){ const t=document.getElementById('bulk-pn-text'); if(t) t.focus(); }
+}
+function parseBulkPNLines(text){
+  const num = v=>{
+    if(v===undefined || v===null) return NaN;
+    let x = String(v).trim().replace(/[^\d.,-]/g,'');
+    if(!x) return NaN;
+    if(x.indexOf(',')>=0) x = x.replace(/\./g,'').replace(',','.');
+    return parseFloat(x);
+  };
+  const out = [];
+  String(text||'').split(/\r?\n/).forEach((raw,i)=>{
+    const line = raw.trim(); if(!line) return;
+    let parts = line.split(/[\t;]+/).map(x=>x.trim()).filter(x=>x!=='');
+    if(parts.length===1) parts = line.split(/\s+/).filter(Boolean);
+    const pn = parts[0];
+    if(!pn) return;
+    const q = num(parts[1]); const v = num(parts[2]);
+    out.push({ linha:i+1, pn, quantidade: (isFinite(q) && q>0) ? q : 1, valor: isFinite(v) ? v : null, qtdInvalida: parts[1]!==undefined && !(isFinite(q) && q>0) });
+  });
+  return out;
+}
+async function addBulkItems(){
+  const p = window.__editingProcess; if(!p) return;
+  const btn = document.getElementById('bulk-pn-go');
+  const resEl = document.getElementById('bulk-pn-result');
+  const linhas = parseBulkPNLines(document.getElementById('bulk-pn-text').value);
+  if(!linhas.length){ resEl.innerHTML = `<div class="form-hint" style="color:var(--ink-amber-fg);">Cole pelo menos um PN.</div>`; return; }
+  if(btn){ btn.disabled = true; btn.textContent = 'Adicionando...'; }
+  try{
+    const catalogo = await getAllProdutosCached(true);
+    const porPn = {};
+    catalogo.forEach(c=>{ porPn[String(c.pn||c.id).trim().toUpperCase()] = c; });
+    p.itens = p.itens || [];
+    const jaNoProcesso = new Set(p.itens.map(it=>String(it.pn).trim().toUpperCase()));
+    const naoEncontrados = [], repetidos = [], qtdAjustada = [];
+    let adicionados = 0;
+    linhas.forEach(l=>{
+      const r = porPn[l.pn.toUpperCase()];
+      if(!r){ naoEncontrados.push(l.pn); return; }
+      const chave = String(r.pn||r.id).trim().toUpperCase();
+      if(jaNoProcesso.has(chave)) repetidos.push(r.pn||r.id);
+      jaNoProcesso.add(chave);
+      if(l.qtdInvalida) qtdAjustada.push(l.pn);
+      const valorUsado = l.valor!==null ? String(l.valor) : (r.valorUnitario||'');
+      p.itens.push({
+        id: uid(), pn: r.pn||r.id, descricao: r.descricao||'', ncm: r.ncm||'', fabricante: r.fabricante||'', codigoII: r.codigoII||'',
+        valorUnitarioMestre: r.valorUnitario||'', valorUnitarioUsado: valorUsado, quantidade: l.quantidade,
+        exTarifario: !!r.exTarifario, exTarifarioNumero: r.exTarifarioNumero||'', exTarifarioVencimento: r.exTarifarioVencimento||'',
+      });
+      adicionados++;
+    });
+    if(adicionados){
+      renderItensTab();
+      renderLotesTab();
+      renderPreAnaliseTab();
+      await autoPersistCurrentProcess();
+    }
+    const aviso = (cor, txt)=>`<div class="form-hint" style="color:${cor}; margin-top:6px;">${txt}</div>`;
+    let html = adicionados
+      ? `<div class="form-hint" style="color:var(--ink-green-fg,#1b7a4a); font-weight:700;">✓ ${adicionados} item(ns) adicionado(s) ao processo.</div>`
+      : `<div class="form-hint" style="color:var(--ink-red-fg); font-weight:700;">Nenhum item foi adicionado.</div>`;
+    if(naoEncontrados.length) html += aviso('var(--ink-red-fg)', `${svgWarnInline()} ${naoEncontrados.length} PN não encontrado(s) no Banco de Itens (não foram adicionados): <strong>${naoEncontrados.slice(0,30).join(', ')}${naoEncontrados.length>30?'…':''}</strong>`);
+    if(repetidos.length) html += aviso('var(--ink-amber-fg)', `${svgWarnInline()} ${repetidos.length} PN já estava(m) no processo ou repetido(s) na lista e entrou(aram) em linha separada: ${repetidos.slice(0,30).join(', ')}${repetidos.length>30?'…':''}`);
+    if(qtdAjustada.length) html += aviso('var(--ink-amber-fg)', `${svgWarnInline()} Quantidade inválida em ${qtdAjustada.length} linha(s) — usei 1: ${qtdAjustada.slice(0,30).join(', ')}`);
+    resEl.innerHTML = html;
+    if(adicionados && !naoEncontrados.length && !qtdAjustada.length) document.getElementById('bulk-pn-text').value = '';
+    else if(adicionados){
+      // mantém só as linhas com problema pra pessoa corrigir e tentar de novo
+      const ruins = new Set(naoEncontrados.map(x=>x.toUpperCase()));
+      document.getElementById('bulk-pn-text').value = document.getElementById('bulk-pn-text').value.split(/\r?\n/).filter(ln=>{
+        const pn = (ln.trim().split(/[\t;]+/)[0]||'').trim().split(/\s+/)[0].toUpperCase(); return ruins.has(pn);
+      }).join('\n');
+    }
+  }catch(e){
+    console.error('Erro ao adicionar vários PN', e);
+    resEl.innerHTML = `<div class="form-hint" style="color:var(--ink-red-fg);">Não foi possível adicionar os itens. Tente de novo.</div>`;
+  }finally{
+    if(btn){ btn.disabled = false; btn.textContent = 'Adicionar itens'; }
+  }
 }
 
 function promptNewProductFromItem(pn){
@@ -16957,9 +17054,22 @@ function openProcessModal(id){
 
         <div class="tab-pane" id="tab-itens">
           ${canEdit('processos') ? `
-          <div class="item-autocomplete-wrap" style="margin-bottom:14px;">
-            <input type="text" id="item-pn-input" placeholder="Digite o PN do produto..." style="width:100%; padding:10px 12px; border:1px solid var(--border-strong); border-radius:6px; font-size:13.5px;" oninput="onItemPNInput(this.value)">
-            <div class="item-autocomplete-list" id="item-autocomplete-list" style="display:none;"></div>
+          <div style="display:flex; gap:8px; align-items:stretch; margin-bottom:14px;">
+            <div class="item-autocomplete-wrap" style="flex:1; min-width:0;">
+              <input type="text" id="item-pn-input" placeholder="Digite o PN do produto..." style="width:100%; padding:10px 12px; border:1px solid var(--border-strong); border-radius:6px; font-size:13.5px;" oninput="onItemPNInput(this.value)">
+              <div class="item-autocomplete-list" id="item-autocomplete-list" style="display:none;"></div>
+            </div>
+            <button type="button" class="btn" id="bulk-pn-toggle" onclick="toggleBulkPNPanel()" title="Colar uma lista de PNs (com quantidade) e adicionar todos de uma vez" style="white-space:nowrap; font-weight:700;">+ Vários PN</button>
+          </div>
+          <div id="bulk-pn-panel" class="bulk-pn-panel" style="display:none;">
+            <div class="bulk-pn-title">Adicionar vários PN de uma vez</div>
+            <div class="form-hint" style="margin:0 0 8px 0;">Cole uma linha por item, no formato <strong>PN</strong>, <strong>quantidade</strong> e (opcional) <strong>valor unitário</strong>, separados por Tab (cola direto do Excel) ou ponto e vírgula. Sem quantidade, entra 1. Sem valor, usa o do Banco de Itens.</div>
+            <textarea id="bulk-pn-text" rows="7" spellcheck="false" placeholder="PN-001&#9;10&#10;PN-002&#9;4&#9;12,50&#10;PN-003"></textarea>
+            <div class="bulk-pn-actions">
+              <button type="button" class="btn btn-primary" id="bulk-pn-go" onclick="addBulkItems()">Adicionar itens</button>
+              <button type="button" class="btn" onclick="toggleBulkPNPanel(false)">Fechar</button>
+            </div>
+            <div id="bulk-pn-result"></div>
           </div>
           ` : ''}
           <div class="items-table-scroll">
