@@ -2453,6 +2453,26 @@ body.dark-mode .modal-process .tab-btn.active{color:#7fb8e8; background:rgba(127
   .process-ref-badge .ref-label{color:rgba(255,255,255,0.78);}
   .process-ref-badge .ref-value{color:#fff;}
 }
+/* Relatório por embarque */
+.dash-report-btn{margin-top:10px; font-weight:700;}
+.dash-report-btn svg{width:15px; height:15px; vertical-align:-2px; margin-right:4px;}
+.emb-rep-tools{display:flex; gap:8px; margin-bottom:8px;}
+.emb-rep-tools input{flex:1; min-width:0; padding:9px 12px; border:1px solid var(--border-strong); border-radius:8px; font-size:13px;}
+.emb-rep-opts{display:flex; gap:16px; flex-wrap:wrap; margin-bottom:10px; font-size:12.5px;}
+.emb-rep-opts label{display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:600; text-transform:none; letter-spacing:0;}
+.emb-rep-list{max-height:min(46vh,420px); overflow:auto; border:1px solid var(--border); border-radius:12px;}
+.emb-rep-row{display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border-bottom:1px solid var(--border); cursor:pointer; margin:0; text-transform:none; letter-spacing:0;}
+.emb-rep-row:last-child{border-bottom:none}
+.emb-rep-row.sel{background:rgba(10,132,255,0.07);}
+.emb-rep-row input{margin-top:3px; width:auto; flex:none;}
+.emb-rep-main{min-width:0; flex:1;}
+.emb-rep-top{display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:13px; font-weight:400;}
+.emb-rep-top strong{font-size:14px;}
+.emb-rep-stage{margin-left:auto; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--muted);}
+.emb-rep-sub{font-size:11.5px; color:var(--muted); margin-top:2px; font-weight:400;}
+.emb-rep-footer{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
+.emb-rep-footer .btn:disabled{opacity:.45; cursor:not-allowed;}
+@media (max-width:600px){ .emb-rep-tools{flex-wrap:wrap;} .emb-rep-tools input{flex-basis:100%;} .emb-rep-footer #emb-rep-count{flex-basis:100%;} }
 @media (max-width:480px){
   /* Ajuste fino só pros celulares mais estreitos (320–430px) — espaçamento mais enxuto e
      tipografia um pouco menor, sem deixar de seguir a hierarquia existente. */
@@ -5153,6 +5173,201 @@ function openPrevisaoEstoqueHistorico(p){
       <div class="modal-footer"><button class="btn" onclick="document.getElementById('previsao-estoque-overlay').remove()">Fechar</button></div>
     </div>`;
   document.body.appendChild(overlay);
+}
+
+/* =====================================================================================
+   RELATÓRIO POR EMBARQUE
+   Seleciona um ou mais processos (embarques) e gera um relatório geral, separado por embarque:
+   datas-chave, previsão etapa a etapa (mesma conta de computePrevisaoEntradaEstoque) e o que
+   está vindo (PN, descrição, quantidade, valor unitário e total). Sai em tela pra imprimir/PDF
+   ou em Excel. Só leitura: não altera nenhum processo.
+   ===================================================================================== */
+let __embRepSel = new Set();
+let __embRepOpts = { previsoes:true, itens:true, finalizados:false };
+function embRepEmbarqueIso(p){ return p.dataEmbarqueReal || ''; }
+function embRepUniverse(){
+  return (state.processes||[])
+    .filter(p=> __embRepOpts.finalizados || getBucket(p)!=='finalizados')
+    .sort((a,b)=> (embRepEmbarqueIso(a)||'9999').localeCompare(embRepEmbarqueIso(b)||'9999') || String(a.ref||'').localeCompare(String(b.ref||'')));
+}
+function openEmbarqueReportModal(){
+  const old = document.getElementById('emb-report-overlay'); if(old) old.remove();
+  __embRepSel = new Set([...__embRepSel].filter(id=>(state.processes||[]).some(p=>p.id===id)));
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.id = 'emb-report-overlay';
+  overlay.style.zIndex = 2100;
+  attachOverlayOutsideClose(overlay, ()=>overlay.remove());
+  overlay.innerHTML = `
+    <div class="modal emb-report-modal" style="max-width:720px;">
+      <div class="modal-header"><h2>Relatório por embarque</h2><button class="modal-close" onclick="document.getElementById('emb-report-overlay').remove()">×</button></div>
+      <div class="modal-body">
+        <div class="form-hint" style="margin:0 0 10px 0;">Marque os embarques que entram no relatório. Cada um sai numa seção própria, com as datas, a previsão etapa a etapa e o que está vindo (produtos, quantidades e valores).</div>
+        <div class="emb-rep-tools">
+          <input type="text" id="emb-rep-search" placeholder="Buscar por REF, fornecedor ou produto..." oninput="renderEmbReportList()">
+          <button type="button" class="btn" onclick="embRepSelectVisible(true)">Marcar todos</button>
+          <button type="button" class="btn" onclick="embRepSelectVisible(false)">Limpar</button>
+        </div>
+        <div class="emb-rep-opts">
+          <label><input type="checkbox" id="emb-opt-prev" ${__embRepOpts.previsoes?'checked':''} onchange="__embRepOpts.previsoes=this.checked"> Previsão etapa a etapa</label>
+          <label><input type="checkbox" id="emb-opt-itens" ${__embRepOpts.itens?'checked':''} onchange="__embRepOpts.itens=this.checked"> Itens (PN, qtd., valores)</label>
+          <label><input type="checkbox" id="emb-opt-fin" ${__embRepOpts.finalizados?'checked':''} onchange="__embRepOpts.finalizados=this.checked; renderEmbReportList()"> Incluir finalizados</label>
+        </div>
+        <div id="emb-rep-list" class="emb-rep-list"></div>
+      </div>
+      <div class="modal-footer emb-rep-footer">
+        <span id="emb-rep-count" class="form-hint" style="margin-right:auto;"></span>
+        <button class="btn" onclick="document.getElementById('emb-report-overlay').remove()">Fechar</button>
+        <button class="btn" id="emb-rep-xls" onclick="exportEmbarqueReportExcel()">Baixar Excel</button>
+        <button class="btn btn-primary" id="emb-rep-pdf" onclick="generateEmbarqueReport()">Gerar relatório</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  renderEmbReportList();
+}
+function embRepFiltered(){
+  const q = ((document.getElementById('emb-rep-search')||{}).value||'').trim().toLowerCase();
+  return embRepUniverse().filter(p=>{
+    if(!q) return true;
+    const f = (state.suppliers||[]).find(x=>x.id===p.supplierId);
+    const hay = [p.ref, p.produto, f&&f.name, ...(p.itens||[]).map(i=>i.pn)].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+}
+function renderEmbReportList(){
+  const el = document.getElementById('emb-rep-list'); if(!el) return;
+  const list = embRepFiltered();
+  el.innerHTML = list.length ? list.map(p=>{
+    const f = (state.suppliers||[]).find(x=>x.id===p.supplierId);
+    const itens = p.itens||[];
+    const qtd = itens.reduce((t,i)=>t+(parseFloat(i.quantidade)||0),0);
+    const st = stageInfoFor(p, p.status);
+    return `<label class="emb-rep-row ${__embRepSel.has(p.id)?'sel':''}">
+      <input type="checkbox" ${__embRepSel.has(p.id)?'checked':''} onchange="embRepToggle('${p.id}', this.checked)">
+      <div class="emb-rep-main">
+        <div class="emb-rep-top"><strong>${escHtmlSimple(p.ref||'(sem ref)')}</strong><span>${escHtmlSimple(f?f.name:'Fornecedor não definido')}</span><span class="emb-rep-stage">${escHtmlSimple(st?st.label:'')}</span></div>
+        <div class="emb-rep-sub">Embarque ${fmtDate(p.dataEmbarqueReal||null)} · Chegada prev. ${fmtDate(p.chegadaPrevista||null)} · ${itens.length} ite${itens.length===1?'m':'ns'}${itens.length?` · ${qtd} un.`:''}</div>
+      </div>
+    </label>`;
+  }).join('') : `<div class="form-hint" style="padding:14px;">Nenhum processo encontrado.</div>`;
+  embRepUpdateCount();
+}
+function embRepToggle(id, on){ if(on) __embRepSel.add(id); else __embRepSel.delete(id); embRepUpdateCount(); const row = event && event.target && event.target.closest('.emb-rep-row'); if(row) row.classList.toggle('sel', !!on); }
+function embRepSelectVisible(on){ embRepFiltered().forEach(p=>{ if(on) __embRepSel.add(p.id); else __embRepSel.delete(p.id); }); renderEmbReportList(); }
+function embRepUpdateCount(){
+  const n = __embRepSel.size;
+  const c = document.getElementById('emb-rep-count'); if(c) c.textContent = n ? `${n} embarque(s) selecionado(s)` : 'Nenhum embarque selecionado';
+  ['emb-rep-pdf','emb-rep-xls'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled = !n; });
+}
+/* Monta os dados do relatório (usado pela tela e pelo Excel, pra nunca divergirem). */
+function buildEmbarqueReportData(){
+  const procs = embRepUniverse().filter(p=>__embRepSel.has(p.id));
+  return procs.map(p=>{
+    const f = (state.suppliers||[]).find(x=>x.id===p.supplierId);
+    const itens = (p.itens||[]).map(i=>{
+      const q = parseFloat(i.quantidade)||0, v = parseFloat(i.valorUnitarioUsado)||0;
+      return { pn:i.pn||'', descricao:i.descricao||'', codigoII:i.codigoII||'', quantidade:q, valorUnit:v, total:q*v };
+    });
+    let pe = null; try{ pe = computePrevisaoEntradaEstoque(p); }catch(e){}
+    const st = stageInfoFor(p, p.status);
+    const extra = p.extra||{};
+    return {
+      p, ref:p.ref||'(sem ref)', fornecedor:f?f.name:'Fornecedor não definido', produto:p.produto||'',
+      modal: p.modal==='aereo'?'Aéreo':'Marítimo', origem:p.origemPais||'', etapa: st?st.label:'',
+      embarque:p.dataEmbarqueReal||null, chegada:p.chegadaPrevista||null,
+      entradaEstoque: pe && pe.dataFinal ? pe.dataFinal : null, entradaConfirmada: !!(pe && pe.status==='confirmado'),
+      canal: extra.canalDesembaraco||'', navio: extra.navio||'', fob: parseFloat(p.fob)||0,
+      marcos: (pe && pe.marcos) ? pe.marcos : [], semPrevisao: !pe || !pe.marcos,
+      itens, qtdTotal: itens.reduce((t,i)=>t+i.quantidade,0), valorTotal: itens.reduce((t,i)=>t+i.total,0),
+    };
+  });
+}
+function generateEmbarqueReport(){
+  if(!__embRepSel.size) return;
+  const w = window.open('', '_blank');
+  if(!w){ alert('Não foi possível abrir a janela do relatório. Verifique se o navegador bloqueou pop-ups.'); return; }
+  const dados = buildEmbarqueReportData();
+  const incPrev = __embRepOpts.previsoes, incItens = __embRepOpts.itens;
+  const e = escHtmlSimple;
+  const hoje = todayStr();
+  const empresa = (getEmpresaConfig().nome||'').trim();
+  const totalQtd = dados.reduce((t,d)=>t+d.qtdTotal,0), totalVal = dados.reduce((t,d)=>t+d.valorTotal,0);
+  const resumo = `
+    <table class="t sum">
+      <thead><tr><th>REF</th><th>Fornecedor</th><th>Embarque</th><th>Chegada prev.</th><th>Entrada em estoque</th><th class="r">Itens</th><th class="r">Qtd.</th><th class="r">Valor (USD)</th></tr></thead>
+      <tbody>${dados.map(d=>`<tr><td><strong>${e(d.ref)}</strong></td><td>${e(d.fornecedor)}</td><td>${fmtDate(d.embarque)}</td><td>${fmtDate(d.chegada)}</td><td>${fmtDate(d.entradaEstoque)}${d.entradaEstoque?` <small>${d.entradaConfirmada?'(confirmada)':'(previsão)'}</small>`:''}</td><td class="r">${d.itens.length}</td><td class="r">${d.qtdTotal}</td><td class="r">${fmtUSD(d.itens.length?d.valorTotal:d.fob)}${d.itens.length?'':' <small>(FOB)</small>'}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="5">Total geral — ${dados.length} embarque(s)</td><td class="r">${dados.reduce((t,d)=>t+d.itens.length,0)}</td><td class="r">${totalQtd}</td><td class="r">${fmtUSD(totalVal)}</td></tr></tfoot>
+    </table>`;
+  const secoes = dados.map((d,idx)=>{
+    const prev = incPrev ? (d.semPrevisao
+      ? `<div class="note">Sem base para projetar — informe o Embarque Previsto e a Chegada Prevista no processo.</div>`
+      : `<h4>Previsão etapa a etapa</h4><table class="t"><thead><tr><th>Etapa</th><th>Data</th><th>Situação</th></tr></thead><tbody>${d.marcos.map(m=>{
+          const atras = !m.confirmada && m.data && m.data<hoje;
+          return `<tr><td>${e(m.label)}</td><td>${fmtDate(m.data)}</td><td class="${m.confirmada?'ok':(atras?'late':'')}">${m.confirmada?'Confirmado':(atras?'Previsto · data já passou':'Previsto')}</td></tr>`;
+        }).join('')}</tbody></table>`) : '';
+    const itens = incItens ? (d.itens.length
+      ? `<h4>O que está vindo</h4><table class="t"><thead><tr><th>PN</th><th>Descrição</th><th>II</th><th class="r">Qtd.</th><th class="r">Vl. unit.</th><th class="r">Vl. total</th></tr></thead><tbody>${d.itens.map(i=>`<tr><td><strong>${e(i.pn)}</strong></td><td>${e(i.descricao)}</td><td>${e(i.codigoII||'—')}</td><td class="r">${i.quantidade}</td><td class="r">${fmtUSD(i.valorUnit)}</td><td class="r">${fmtUSD(i.total)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Total do embarque</td><td class="r">${d.qtdTotal}</td><td></td><td class="r">${fmtUSD(d.valorTotal)}</td></tr></tfoot></table>`
+      : `<div class="note">Nenhum item cadastrado neste processo${d.fob?` — valor FOB informado: ${fmtUSD(d.fob)}`:''}.</div>`) : '';
+    return `<section class="emb">
+      <div class="emb-head"><div><div class="k">Embarque ${idx+1} de ${dados.length}</div><h3>${e(d.ref)} <span>· ${e(d.fornecedor)}</span></h3></div><div class="stage">${e(d.etapa)}</div></div>
+      <div class="kv">
+        <div><b>Embarque</b>${fmtDate(d.embarque)}</div><div><b>Chegada prevista</b>${fmtDate(d.chegada)}</div>
+        <div><b>Entrada em estoque</b>${fmtDate(d.entradaEstoque)}${d.entradaEstoque?` <small>${d.entradaConfirmada?'(confirmada)':'(previsão)'}</small>`:''}</div>
+        <div><b>Modal</b>${e(d.modal)}${d.origem?` · ${e(d.origem)}`:''}</div>
+        ${d.produto?`<div><b>Produto</b>${e(d.produto)}</div>`:''}${d.canal?`<div><b>Canal</b>${e(d.canal)}</div>`:''}${d.navio?`<div><b>Navio</b>${e(d.navio)}</div>`:''}
+      </div>${prev}${itens}</section>`;
+  }).join('');
+  const agora = new Date().toLocaleString('pt-BR');
+  w.document.open();
+  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório por embarque</title><style>
+    *{box-sizing:border-box} body{font-family:Arial,Helvetica,sans-serif; color:#16202e; margin:0; padding:26px 30px; font-size:12px;}
+    h1{font-size:20px; margin:0 0 2px} .sub{color:#667; font-size:11.5px; margin-bottom:16px}
+    h2{font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:#2b4a74; margin:18px 0 6px}
+    .t{width:100%; border-collapse:collapse; margin:4px 0 10px} .t th{background:#eef2f8; text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.03em; color:#445; padding:6px 8px; border-bottom:1px solid #cfd8e6}
+    .t td{padding:6px 8px; border-bottom:1px solid #e5eaf2; vertical-align:top} .t tfoot td{font-weight:700; background:#f6f8fb; border-top:2px solid #cfd8e6}
+    .r{text-align:right; white-space:nowrap} small{color:#778; font-weight:400}
+    .emb{margin-top:22px; padding:14px 16px; border:1px solid #cfd8e6; border-radius:12px; break-inside:auto; page-break-before:auto}
+    .emb-head{display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:10px}
+    .emb-head .k{font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#778} .emb-head h3{margin:2px 0 0; font-size:17px} .emb-head h3 span{font-weight:400; color:#556; font-size:14px}
+    .stage{background:#1d3557; color:#fff; padding:5px 12px; border-radius:999px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap}
+    .kv{display:grid; grid-template-columns:repeat(4,1fr); gap:8px 14px; margin-bottom:6px} .kv div{font-size:12.5px} .kv b{display:block; font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:#778; margin-bottom:1px}
+    h4{font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:#2b4a74; margin:12px 0 2px}
+    .ok{color:#1b7a4a; font-weight:700} .late{color:#bd5e45; font-weight:700} .note{padding:8px 10px; background:#fff7e6; border:1px solid #f0d9a8; border-radius:8px; color:#7a5a12; margin:8px 0}
+    .bar{position:sticky; top:0; background:#fff; padding:0 0 12px; display:flex; gap:8px; justify-content:flex-end} .bar button{padding:8px 16px; border-radius:8px; border:1px solid #1d3557; background:#1d3557; color:#fff; font-weight:700; cursor:pointer}
+    @media print{ .bar{display:none} body{padding:0} .emb{break-inside:avoid-page} @page{margin:14mm} }
+    @media (max-width:700px){ .kv{grid-template-columns:repeat(2,1fr)} body{padding:14px} }
+  </style></head><body>
+    <div class="bar"><button onclick="window.print()">Imprimir / Salvar PDF</button></div>
+    <h1>Relatório por embarque</h1>
+    <div class="sub">${empresa?e(empresa)+' · ':''}Gerado em ${e(agora)} · ${dados.length} embarque(s)</div>
+    <h2>Resumo geral</h2>${resumo}
+    ${secoes}
+  </body></html>`);
+  w.document.close();
+}
+function exportEmbarqueReportExcel(){
+  if(!__embRepSel.size) return;
+  const dados = buildEmbarqueReportData();
+  const incPrev = __embRepOpts.previsoes, incItens = __embRepOpts.itens;
+  const wb = XLSX.utils.book_new();
+  const resumo = [['REF','Fornecedor','Produto','Modal','Embarque','Chegada prevista','Entrada em estoque','Situação da entrada','Qtd. de itens','Qtd. total','Valor total (USD)']];
+  dados.forEach(d=>resumo.push([d.ref,d.fornecedor,d.produto,d.modal,fmtDate(d.embarque),fmtDate(d.chegada),fmtDate(d.entradaEstoque),d.entradaEstoque?(d.entradaConfirmada?'Confirmada':'Previsão'):'',d.itens.length,d.qtdTotal,d.itens.length?d.valorTotal:d.fob]));
+  resumo.push(['TOTAL','','','','','','','',dados.reduce((t,d)=>t+d.itens.length,0),dados.reduce((t,d)=>t+d.qtdTotal,0),dados.reduce((t,d)=>t+d.valorTotal,0)]);
+  const ws1 = XLSX.utils.aoa_to_sheet(resumo); ws1['!cols'] = [10,26,22,10,12,16,18,18,12,10,16].map(w=>({wch:w}));
+  XLSX.utils.book_append_sheet(wb, ws1, 'Resumo');
+  if(incPrev){
+    const rows = [['REF','Fornecedor','Etapa','Data','Situação']];
+    dados.forEach(d=>d.marcos.forEach(m=>rows.push([d.ref,d.fornecedor,m.label,fmtDate(m.data),m.confirmada?'Confirmado':'Previsto'])));
+    const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [10,26,34,12,14].map(w=>({wch:w}));
+    XLSX.utils.book_append_sheet(wb, ws, 'Previsões');
+  }
+  if(incItens){
+    const rows = [['REF','Fornecedor','PN','Descrição','II','Qtd.','Valor unit. (USD)','Valor total (USD)']];
+    dados.forEach(d=>d.itens.forEach(i=>rows.push([d.ref,d.fornecedor,i.pn,i.descricao,i.codigoII,i.quantidade,i.valorUnit,i.total])));
+    const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [10,26,18,44,14,8,16,16].map(w=>({wch:w}));
+    XLSX.utils.book_append_sheet(wb, ws, 'Itens por embarque');
+  }
+  XLSX.writeFile(wb, `Relatorio_por_embarque_${todayStr()}.xlsx`);
 }
 
 function toggleProvHonorariosEdit(editMode){
@@ -12191,6 +12406,7 @@ function renderDashboard(){
       <h1>Olá, ${nomeExibicao}</h1>
       <p>Acompanhe seus embarques e operações de comércio exterior.</p>
       <div class="active-count-label">Processos ativos: ${totalAtivos}</div>
+      <button type="button" class="btn dash-report-btn" onclick="openEmbarqueReportModal()" title="Selecione embarques e gere um relatório com previsões e o que vem em cada um (produtos, quantidades e valores)">${svgDocumentIcon()} Relatório por embarque</button>
     </div>
   `;
   const {kpisHtml, restHtml} = renderDashboardResultsParts();
