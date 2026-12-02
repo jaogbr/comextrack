@@ -12887,6 +12887,7 @@ async function renderBancoItensPage(){
       <button class="btn" onclick="exportBancoItensExcel()" title="Baixa o Banco de Itens inteiro em planilha Excel, no mesmo formato aceito pelo Importar Planilha">Exportar Planilha</button>
       ${canEdit('bancoitens') ? `
         <button class="btn" onclick="openImportModal()">Importar Planilha</button>
+        <button class="btn" onclick="openBulkNcmModal()" title="Cole vários PN de uma vez e preencha a NCM de todos; quem já tem NCM é pulado">Preencher NCM em massa</button>
         <button class="btn" onclick="fixAllCodigoIIFormat()" title="Corrige o formato (II + 6 dígitos) de todos os produtos já cadastrados que estiverem só com o número">Corrigir Formato dos Códigos II</button>
         <button class="btn btn-primary" onclick="openProductModal()">+ Novo Produto</button>
       ` : ''}
@@ -14794,6 +14795,113 @@ async function toggleProductActive(pn, makeActive){
   }catch(e){
     console.error(e);
     alert('Não foi possível atualizar o status do produto.');
+  }
+}
+
+/* ---------- PREENCHER NCM EM MASSA ---------- */
+/* Cole vários PN (um por linha). Dá pra informar a NCM de cada um na própria linha ("PN<Tab>NCM", cola
+   direto do Excel) e/ou uma NCM padrão no campo de cima, que vale pras linhas sem NCM. Produtos que JÁ
+   têm NCM no Banco de Itens são pulados (nunca sobrescritos). Primeiro "Conferir" (mostra o que vai
+   acontecer), depois "Gravar". Cada alteração entra no histórico do produto. */
+function openBulkNcmModal(){
+  if(!requireEditPermission('bancoitens')) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay'; overlay.id = 'modal-overlay';
+  attachOverlayOutsideClose(overlay, closeModal);
+  overlay.innerHTML = `
+    <div class="modal" style="max-width:720px;">
+      <div class="modal-header"><h2>Preencher NCM em massa</h2><button class="modal-close" onclick="closeModal()">×</button></div>
+      <div class="modal-body" id="bulk-ncm-body">
+        <div class="form-hint" style="margin:0 0 10px;">Cole os PN, um por linha. Para NCM diferente por produto, use <strong>PN</strong> e <strong>NCM</strong> na mesma linha (separados por Tab ou ponto e vírgula). Quem não tiver NCM na linha recebe a <strong>NCM padrão</strong> abaixo. Produtos que <strong>já têm NCM são pulados</strong>.</div>
+        <div class="form-group" style="max-width:260px;"><label>NCM padrão (opcional)</label><input type="text" id="bulk-ncm-default" inputmode="numeric" placeholder="ex: 9018.49.90" oninput="this.value=this.value.replace(/[^\\d.]/g,'')"></div>
+        <div class="form-group"><label>PN (um por linha)</label><textarea id="bulk-ncm-text" rows="9" spellcheck="false" style="width:100%; box-sizing:border-box; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12.5px;" placeholder="PN-001&#10;PN-002&#9;9018.49.90&#10;PN-003"></textarea></div>
+        <div id="bulk-ncm-result"></div>
+      </div>
+      <div class="modal-footer"><button class="btn" onclick="closeModal()">Fechar</button><button class="btn" id="bulk-ncm-check" onclick="bulkNcmCheck()">Conferir</button><button class="btn btn-primary" id="bulk-ncm-go" onclick="bulkNcmApply()" disabled>Gravar</button></div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+async function bulkNcmPlan(){
+  const padraoRaw = (document.getElementById('bulk-ncm-default').value||'').replace(/\D/g,'');
+  if(padraoRaw && padraoRaw.length!==8) return { erro:'A NCM padrão precisa ter 8 dígitos (ex: 9018.49.90).' };
+  const catalogo = await getAllProdutosCached(true);
+  const porPn = {}; catalogo.forEach(c=>{ porPn[String(c.pn||c.id).trim().toUpperCase()] = c; });
+  const linhas = String(document.getElementById('bulk-ncm-text').value||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const plan = { preencher:[], pular:[], naoEncontrado:[], semNcm:[], invalida:[], repetido:[], total:linhas.length };
+  const vistos = new Set();
+  linhas.forEach(l=>{
+    let parts = l.split(/[\t;]+/).map(x=>x.trim()).filter(Boolean);
+    if(parts.length===1) parts = l.split(/\s+/).filter(Boolean);
+    const pn = parts[0]; const nRaw = (parts[1]||'').replace(/\D/g,'');
+    const chave = pn.toUpperCase();
+    if(vistos.has(chave)){ plan.repetido.push(pn); return; }
+    vistos.add(chave);
+    const prod = porPn[chave];
+    if(!prod){ plan.naoEncontrado.push(pn); return; }
+    if(String(prod.ncm||'').replace(/\D/g,'')){ plan.pular.push({pn:prod.pn||prod.id, ncm:prod.ncm}); return; }   // já tem NCM: não mexe
+    const ncm = nRaw || padraoRaw;
+    if(!ncm){ plan.semNcm.push(pn); return; }
+    if(ncm.length!==8){ plan.invalida.push(pn+' ('+(parts[1]||'')+')'); return; }
+    plan.preencher.push({ pn:prod.pn||prod.id, ncm:formatNCM(ncm) });
+  });
+  return plan;
+}
+function bulkNcmRender(plan){
+  const e = escHtmlSimple;
+  const lista = (arr, f)=> arr.length>30 ? arr.slice(0,30).map(f).join(', ')+'…' : arr.map(f).join(', ');
+  const bloco = (cor, txt, arr, f)=> arr.length ? `<div class="form-hint" style="color:${cor}; margin-top:6px;">${txt} <strong>${e(lista(arr,f))}</strong></div>` : '';
+  return `<div style="margin-top:10px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--paper);">
+    <div style="font-weight:700;">${plan.preencher.length} produto(s) serão preenchidos · ${plan.pular.length} pulado(s) por já terem NCM · ${plan.total} linha(s) lidas</div>
+    ${plan.preencher.length?`<div class="form-hint" style="margin-top:6px;">A preencher: ${e(lista(plan.preencher, x=>x.pn+' → '+x.ncm))}</div>`:''}
+    ${bloco('var(--muted)','Pulados (já têm NCM):',plan.pular,x=>x.pn+' ('+x.ncm+')')}
+    ${bloco('var(--ink-red-fg)','PN não encontrado no Banco de Itens:',plan.naoEncontrado,x=>x)}
+    ${bloco('var(--ink-amber-fg)','Sem NCM informada (nem na linha, nem a padrão):',plan.semNcm,x=>x)}
+    ${bloco('var(--ink-amber-fg)','NCM inválida (precisa de 8 dígitos):',plan.invalida,x=>x)}
+    ${bloco('var(--ink-amber-fg)','PN repetido na lista (considerei só a 1ª vez):',plan.repetido,x=>x)}
+  </div>`;
+}
+async function bulkNcmCheck(){
+  const res = document.getElementById('bulk-ncm-result'), go = document.getElementById('bulk-ncm-go');
+  if(go) go.disabled = true;
+  res.innerHTML = '<div class="form-hint">Conferindo...</div>';
+  try{
+    const plan = await bulkNcmPlan();
+    if(plan.erro){ res.innerHTML = `<div class="form-hint" style="color:var(--ink-red-fg);">${plan.erro}</div>`; return; }
+    if(!plan.total){ res.innerHTML = '<div class="form-hint" style="color:var(--ink-amber-fg);">Cole pelo menos um PN.</div>'; return; }
+    res.innerHTML = bulkNcmRender(plan);
+    if(go) go.disabled = !plan.preencher.length;
+  }catch(err){ console.error(err); res.innerHTML = '<div class="form-hint" style="color:var(--ink-red-fg);">Não foi possível conferir. Tente de novo.</div>'; }
+}
+async function bulkNcmApply(){
+  if(!requireEditPermission('bancoitens')) return;
+  const go = document.getElementById('bulk-ncm-go'), res = document.getElementById('bulk-ncm-result');
+  if(go){ go.disabled = true; go.textContent = 'Gravando...'; }
+  try{
+    const plan = await bulkNcmPlan();   // refaz na hora de gravar: o que já ganhou NCM nesse meio tempo continua sendo pulado
+    if(plan.erro){ res.innerHTML = `<div class="form-hint" style="color:var(--ink-red-fg);">${plan.erro}</div>`; return; }
+    const userEmail = currentUser ? currentUser.email : '';
+    const CHUNK = 400; let feitos = 0;
+    for(let i=0;i<plan.preencher.length;i+=CHUNK){
+      const batch = db.batch();
+      plan.preencher.slice(i,i+CHUNK).forEach(x=>{
+        batch.set(db.collection('produtos').doc(x.pn), {
+          ncm: x.ncm, updatedAt: Date.now(),
+          history: firebase.firestore.FieldValue.arrayUnion({ ts:Date.now(), field:'NCM', valorAnterior:'', valorNovo:x.ncm, userEmail:(userEmail?userEmail+' · ':'')+'preenchimento em massa' }),
+        }, {merge:true});
+      });
+      await batch.commit(); feitos += Math.min(CHUNK, plan.preencher.length-i);
+    }
+    plan.preencher.forEach(x=>{ try{ delete window.__lotesProductsCache[x.pn]; delete window.__preAnaliseProductsCache[x.pn]; }catch(e){} });
+    invalidateProdutosCache();
+    res.innerHTML = `<div class="form-hint" style="color:var(--ink-green-fg,#1b7a4a); font-weight:700;">✓ ${feitos} produto(s) preenchido(s).</div>` + bulkNcmRender({ ...plan, preencher:[] }).replace(/<div style="font-weight:700;">.*?<\/div>/,`<div style="font-weight:700;">${plan.pular.length} pulado(s) por já terem NCM</div>`)
+      + `<div class="form-hint" style="margin-top:8px;">Itens que já estão dentro de processos guardam a NCM da época em que foram adicionados — use o botão de atualizar (↻) do item no processo para puxar a NCM nova.</div>`;
+    document.getElementById('bulk-ncm-text').value = '';
+    if(currentView==='bancoitens') runProductSearch();
+  }catch(err){
+    console.error(err);
+    res.innerHTML = `<div class="form-hint" style="color:var(--ink-red-fg);">Não foi possível gravar: ${escHtmlSimple(err.message||String(err))}</div>`;
+  }finally{
+    if(go){ go.textContent = 'Gravar'; go.disabled = true; }
   }
 }
 
@@ -18804,13 +18912,14 @@ async function renderCustoImpTab(){
         <div class="form-hint">Gera a planilha de custo para a diretoria (mesmo modelo da planilha atual, com fórmulas vivas). Os ajustes são salvos junto com o processo.</div>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        ${canEditHere?`<button class="btn ${testMode?'ccx-test-on':''}" onclick="ccxToggleTestMode()" title="Simule valores (câmbio, FOB, quantidades, despesas) sem salvar nada no processo">${testMode?'Sair do modo teste':'Modo teste'}</button>`:''}
+        ${canEditHere?`<button class="btn ${testMode?'ccx-test-on':''}" onclick="ccxToggleTestMode()" title="Simule valores (câmbio, FOB, quantidades, despesas) sem salvar nada no processo">${testMode?'Sair do modo teste':(p.custoImpSim?'Modo teste (há simulação salva)':'Modo teste')}</button>`:''}
         ${canEditHere?`<button class="btn" onclick="ccxRecarregarDespesas()" title="Refaz os valores das despesas a partir do processo (Custos, Memória e pagamentos)">Recarregar despesas do processo</button>`:''}
         <button class="btn btn-primary" id="ccx-btn-xlsx" onclick="ccxBaixarExcel()">Gerar Excel</button>
       </div>
     </div>
-    ${testMode?`<div class="ccx-test-banner"><b>MODO TESTE — nada é salvo.</b> Mude câmbio, FOB e quantidade por item, despesas e créditos à vontade para simular o custo unitário; ao sair (ou fechar o processo) tudo volta ao que estava. O Excel gerado sai marcado como SIMULAÇÃO.
-      <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;"><button class="btn" onclick="ccxTestReset()">Voltar aos valores originais</button><button class="btn" onclick="ccxToggleTestMode()">Sair do modo teste</button></div></div>`:''}
+    ${testMode?`<div class="ccx-test-banner"><b>MODO TESTE — nada é salvo.</b> Mude câmbio, FOB e quantidade por item, despesas e créditos à vontade para simular o custo unitário; use <b>Salvar simulação</b> para reabri-la depois; ao sair (ou fechar o processo) o processo real volta ao que estava. O Excel gerado sai marcado como SIMULAÇÃO.
+      ${p.custoImpSim?`<div style="margin-top:4px;">Simulação salva em <b>${new Date(p.custoImpSim.savedAt).toLocaleString('pt-BR')}</b>.</div>`:''}
+      <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;"><button class="btn btn-primary" onclick="ccxSalvarSimulacao()" title="Guarda esta simulação no processo; ao entrar no modo teste de novo ela volta como está">Salvar simulação</button><button class="btn" onclick="ccxLimparSimulacao()" title="Volta tudo ao original e apaga a simulação salva">Limpar simulação</button><button class="btn" onclick="ccxToggleTestMode()">Sair do modo teste</button></div></div>`:''}
     ${semCambio}
     <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-bottom:14px;">
       <div>
@@ -18880,11 +18989,13 @@ function ccxToggleTestMode(){
   if(!window.__ccxTestMode){
     window.__ccxTestSnap = JSON.parse(JSON.stringify(p));
     window.__ccxTestMode = true;
+    if(p.custoImpSim) ccxApplySim(p, p.custoImpSim);   // reabre exatamente a simulação salva
+    window.__ccxTestBase = JSON.stringify(p);
   } else {
-    const mudou = JSON.stringify(p) !== JSON.stringify(window.__ccxTestSnap);
+    const mudou = JSON.stringify(p) !== window.__ccxTestBase;
     if(mudou && !confirm('Sair do modo teste? Os valores simulados serão descartados e o processo volta ao que estava.')) return;
     ccxRestoreSnap();
-    window.__ccxTestMode = false; window.__ccxTestSnap = null;
+    window.__ccxTestMode = false; window.__ccxTestSnap = null; window.__ccxTestBase = null;
   }
   ccxApplyTestModeUI();
   renderCustoImpTab();
@@ -18894,9 +19005,53 @@ function ccxRestoreSnap(){
   Object.keys(p).forEach(k=>{ delete p[k]; });
   Object.assign(p, JSON.parse(JSON.stringify(snap)));
 }
-function ccxTestReset(){
-  if(!confirm('Voltar todos os valores simulados ao original?')) return;
-  ccxRestoreSnap(); renderCustoImpTab();
+/* Simulação salva: guarda só o que o modo teste mexe (custo de importação, câmbio, pagamentos e FOB/qtd por item),
+   num campo separado do processo (custoImpSim). Não altera nada do custo real; só é lida ao reentrar no modo teste. */
+function ccxCaptureSim(p){
+  return JSON.parse(JSON.stringify({
+    custoImp: p.custoImp || null, cambio: p.cambio==null?'':p.cambio, payments: p.payments || {}, customPayments: p.customPayments || [],
+    itens: (p.itens||[]).map(i=>({ id:i.id, quantidade:i.quantidade, valorUnitarioUsado:i.valorUnitarioUsado })),
+    savedAt: new Date().toISOString(),
+  }));
+}
+function ccxApplySim(p, sim){
+  if(!sim) return;
+  const c = JSON.parse(JSON.stringify(sim));
+  if(c.custoImp) p.custoImp = c.custoImp;
+  p.cambio = c.cambio; p.payments = c.payments || p.payments; p.customPayments = c.customPayments || p.customPayments;
+  (c.itens||[]).forEach(si=>{ const it = (p.itens||[]).find(x=>x.id===si.id); if(it){ it.quantidade = si.quantidade; it.valorUnitarioUsado = si.valorUnitarioUsado; } });
+}
+async function ccxSalvarSimulacao(){
+  const p = window.__editingProcess; if(!p || !window.__ccxTestMode) return;
+  const idx = state.processes.findIndex(x=>x.id===p.id);
+  if(idx<0){ alert('Salve o processo primeiro (saia do modo teste e use Salvar Processo): só dá pra guardar a simulação de um processo já existente.'); return; }
+  const sim = ccxCaptureSim(p);
+  const anterior = state.processes[idx].custoImpSim;
+  state.processes[idx].custoImpSim = sim;
+  let ok = false;
+  try{ ok = await persistState(); }catch(e){ console.error(e); }
+  if(ok===false){ state.processes[idx].custoImpSim = anterior; alert('Não foi possível salvar a simulação. Tente de novo.'); return; }
+  p.custoImpSim = JSON.parse(JSON.stringify(sim));
+  if(window.__ccxTestSnap) window.__ccxTestSnap.custoImpSim = JSON.parse(JSON.stringify(sim));
+  window.__ccxTestBase = JSON.stringify(p);
+  const m = document.getElementById('ccx-msg'); renderCustoImpTab().then(()=>{ const mm=document.getElementById('ccx-msg'); if(mm) mm.textContent='Simulação salva. Ao entrar no modo teste de novo ela volta como está agora.'; });
+}
+async function ccxLimparSimulacao(){
+  const p = window.__editingProcess; if(!p || !window.__ccxTestMode) return;
+  const idx = state.processes.findIndex(x=>x.id===p.id);
+  const tinhaSalva = !!(p.custoImpSim || (idx>=0 && state.processes[idx].custoImpSim));
+  if(!confirm(tinhaSalva ? 'Limpar a simulação? Os valores voltam ao original e a simulação salva é apagada.' : 'Limpar a simulação e voltar todos os valores ao original?')) return;
+  if(window.__ccxTestSnap) delete window.__ccxTestSnap.custoImpSim;
+  ccxRestoreSnap();
+  delete p.custoImpSim;
+  if(idx>=0 && state.processes[idx].custoImpSim){
+    const anterior = state.processes[idx].custoImpSim;
+    delete state.processes[idx].custoImpSim;
+    let ok = false; try{ ok = await persistState(); }catch(e){ console.error(e); }
+    if(ok===false){ state.processes[idx].custoImpSim = anterior; alert('Não foi possível apagar a simulação salva agora. Tente de novo.'); }
+  }
+  window.__ccxTestBase = JSON.stringify(p);
+  renderCustoImpTab();
 }
 function ccxApplyTestModeUI(){
   const on = !!window.__ccxTestMode;
@@ -19803,6 +19958,7 @@ function collectProcessFormData(){
     _blOrderMigrated: true,
     payments: window.__editingProcess.payments,
     custoImp: window.__editingProcess.custoImp || null,
+    custoImpSim: window.__editingProcess.custoImpSim || null,   // simulação salva do Modo teste (não afeta o custo real)
     extra: window.__editingProcess.extra,
     history: window.__editingProcess.history || [],
     produto: document.getElementById('f-produto').value.trim(),
