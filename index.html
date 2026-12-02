@@ -2473,6 +2473,12 @@ body.dark-mode .modal-process .tab-btn.active{color:#7fb8e8; background:rgba(127
 .emb-rep-footer{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
 .emb-rep-footer .btn:disabled{opacity:.45; cursor:not-allowed;}
 @media (max-width:600px){ .emb-rep-tools{flex-wrap:wrap;} .emb-rep-tools input{flex-basis:100%;} .emb-rep-footer #emb-rep-count{flex-basis:100%;} }
+/* Modo teste do Custo de Importação */
+.ccx-test-banner{background:#fff4d6; border:1px solid #e6c670; color:#6b4e00; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-size:12.5px;}
+.btn.ccx-test-on{background:#f2b100; border-color:#c98f00; color:#2b1d00; font-weight:700;}
+.modal-process.ccx-testing{outline:3px solid #f2b100; outline-offset:-3px;}
+.modal-process.ccx-testing #btn-save-process{opacity:.4; cursor:not-allowed;}
+.modal-process.ccx-testing .process-modal-banner{box-shadow:inset 0 -4px 0 #f2b100;}
 @media (max-width:480px){
   /* Ajuste fino só pros celulares mais estreitos (320–430px) — espaçamento mais enxuto e
      tipografia um pouco menor, sem deixar de seguir a hierarquia existente. */
@@ -18746,6 +18752,7 @@ async function renderCustoImpTab(){
   const inp = 'padding:5px 7px; border:1px solid var(--border-strong); border-radius:6px; background:var(--paper); color:inherit;';
   const rateios = [['peso','Peso'],['fob','Valor FOB'],['igual','Igual por item'],['qtd','Quantidade']];
   const nPag = CCX.num(ci.taxaPag);
+  const testMode = !!window.__ccxTestMode;
 
   const dfx = ccxDiffs(p, ci);
   const despRows = ci.despesas.map((d0,k)=>{ const d = S.despesas[k] || d0;
@@ -18773,8 +18780,8 @@ async function renderCustoImpTab(){
     return `<tr>
       <td>${it.pn}</td><td>${it.desc}</td>
       <td>${it.ncm||'—'}${it.semNcm?` <span title="NCM sem alíquota cadastrada" style="color:var(--ink-amber-fg);">⚠</span>`:''}</td>
-      <td style="text-align:right;">${it.qtd}</td>
-      <td style="text-align:right;">${fmtUSD(CCX.num(it.fob))}</td>
+      <td style="text-align:right;">${testMode?`<input type="text" inputmode="decimal" value="${it.qtd}" onchange="ccxSimSetItem('${it.id}','quantidade',this.value)" style="${inp} width:64px; text-align:right;">`:it.qtd}</td>
+      <td style="text-align:right;">${testMode?`<input type="text" inputmode="decimal" value="${fmtNumberBR(CCX.num(it.fob))}" oninput="maskCurrencyInput(this)" onchange="ccxSimSetItem('${it.id}','valorUnitarioUsado',this.value)" style="${inp} width:92px; text-align:right;">`:fmtUSD(CCX.num(it.fob))}</td>
       <td><input ${dis} type="text" inputmode="decimal" value="${it.peso==='0'?'':it.peso}" placeholder="kg" onchange="ccxSetPeso('${it.id}',this.value)" style="${inp} width:80px; text-align:right;" title="${it.pesoDoCadastro?'Do cadastro (Banco de Itens)':'Valor ajustado neste processo'}"></td>
       <td><input ${dis} type="text" inputmode="decimal" value="${it.icms}" onchange="ccxSetIcms('${it.id}',this.value)" style="${inp} width:60px; text-align:right;" title="ICMS % (RET-MG zera)"></td>
       <td style="text-align:right;">${fmtBRL(l.fob||0)}</td>
@@ -18797,15 +18804,18 @@ async function renderCustoImpTab(){
         <div class="form-hint">Gera a planilha de custo para a diretoria (mesmo modelo da planilha atual, com fórmulas vivas). Os ajustes são salvos junto com o processo.</div>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${canEditHere?`<button class="btn ${testMode?'ccx-test-on':''}" onclick="ccxToggleTestMode()" title="Simule valores (câmbio, FOB, quantidades, despesas) sem salvar nada no processo">${testMode?'Sair do modo teste':'Modo teste'}</button>`:''}
         ${canEditHere?`<button class="btn" onclick="ccxRecarregarDespesas()" title="Refaz os valores das despesas a partir do processo (Custos, Memória e pagamentos)">Recarregar despesas do processo</button>`:''}
         <button class="btn btn-primary" id="ccx-btn-xlsx" onclick="ccxBaixarExcel()">Gerar Excel</button>
       </div>
     </div>
+    ${testMode?`<div class="ccx-test-banner"><b>MODO TESTE — nada é salvo.</b> Mude câmbio, FOB e quantidade por item, despesas e créditos à vontade para simular o custo unitário; ao sair (ou fechar o processo) tudo volta ao que estava. O Excel gerado sai marcado como SIMULAÇÃO.
+      <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;"><button class="btn" onclick="ccxTestReset()">Voltar aos valores originais</button><button class="btn" onclick="ccxToggleTestMode()">Sair do modo teste</button></div></div>`:''}
     ${semCambio}
     <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-bottom:14px;">
       <div>
         <label style="font-size:10px; text-transform:uppercase; color:var(--muted); font-weight:700;">Dólar DI / DUIMP</label><br>
-        <div style="padding:6px 0; font-weight:700;">${cambio?'R$ '+fmtNumberBR(cambio,4):'—'}</div>
+        ${testMode?`<input id="ccx-sim-cambio" type="text" inputmode="decimal" value="${cambio?fmtNumberBR(cambio,4):''}" placeholder="simular" oninput="maskCurrencyInputDecimals(this,4)" onchange="ccxSimSetCambio(this.value)" style="${inp} width:120px;">`:`<div style="padding:6px 0; font-weight:700;">${cambio?'R$ '+fmtNumberBR(cambio,4):'—'}</div>`}
       </div>
       <div>
         <label style="font-size:10px; text-transform:uppercase; color:var(--muted); font-weight:700;">Dólar pagamento</label><br>
@@ -18849,6 +18859,7 @@ async function renderCustoImpTab(){
     </div>
     <div id="ccx-msg" class="form-hint" style="margin-top:8px;"></div>
   </div>`;
+  ccxApplyTestModeUI();
   const sub = window.__ccxSub || 1;
   const tabBtn = (n, t)=>`<button class="btn ${sub===n?'btn-primary':''}" style="border-radius:6px 6px 0 0;" onclick="ccxSub(${n})">${t}</button>`;
   el.innerHTML = `<div style="display:flex; gap:6px; margin-bottom:-1px;">${tabBtn(1,'Custo por item')}${tabBtn(2,'Despesas de importação')}</div>
@@ -18859,6 +18870,52 @@ async function renderCustoImpTab(){
 /* Copia só o número (sem R$), com vírgula decimal e sem separador de milhar — pronto pra colar. */
 function ccxCopiar(v){ copyToClipboard((Math.round((Number(v)||0)*100)/100).toFixed(2).replace('.',',')); }
 function ccxBtnCopiar(v){ return `<button type="button" class="memoria-col-copy" onclick="ccxCopiar(${Number(v)||0})" title="Copiar só o valor" style="margin-left:6px; vertical-align:middle;">${svgCopyIcon()}</button>`; }
+
+/* MODO TESTE (simulação) — trabalha numa cópia: ao ligar, tira um retrato do processo aberto; tudo que
+   for mexido na aba Custo de Importação fica só na memória. Enquanto ligado, salvar está bloqueado
+   (saveProcess e autoPersistCurrentProcess), as outras abas ficam travadas e o Excel sai marcado como
+   SIMULAÇÃO. Sair (ou fechar o processo) restaura o retrato — nada do que foi simulado persiste. */
+function ccxToggleTestMode(){
+  const p = window.__editingProcess; if(!p) return;
+  if(!window.__ccxTestMode){
+    window.__ccxTestSnap = JSON.parse(JSON.stringify(p));
+    window.__ccxTestMode = true;
+  } else {
+    const mudou = JSON.stringify(p) !== JSON.stringify(window.__ccxTestSnap);
+    if(mudou && !confirm('Sair do modo teste? Os valores simulados serão descartados e o processo volta ao que estava.')) return;
+    ccxRestoreSnap();
+    window.__ccxTestMode = false; window.__ccxTestSnap = null;
+  }
+  ccxApplyTestModeUI();
+  renderCustoImpTab();
+}
+function ccxRestoreSnap(){
+  const p = window.__editingProcess, snap = window.__ccxTestSnap; if(!p || !snap) return;
+  Object.keys(p).forEach(k=>{ delete p[k]; });
+  Object.assign(p, JSON.parse(JSON.stringify(snap)));
+}
+function ccxTestReset(){
+  if(!confirm('Voltar todos os valores simulados ao original?')) return;
+  ccxRestoreSnap(); renderCustoImpTab();
+}
+function ccxApplyTestModeUI(){
+  const on = !!window.__ccxTestMode;
+  const m = document.querySelector('.modal-process'); if(m) m.classList.toggle('ccx-testing', on);
+  const b = document.getElementById('btn-save-process');
+  if(b){ b.disabled = on; b.title = on ? 'Modo teste ligado: nada é salvo' : ''; }
+}
+function ccxSimSetItem(id, campo, v){
+  const p = window.__editingProcess; if(!p || !window.__ccxTestMode) return;
+  const it = (p.itens||[]).find(x=>x.id===id); if(!it) return;
+  const n = CCX.num(v);
+  it[campo] = campo==='quantidade' ? n : String(n);
+  renderCustoImpTab();
+}
+function ccxSimSetCambio(v){
+  const p = window.__editingProcess; if(!p || !window.__ccxTestMode) return;
+  p.cambio = CCX.num(v) || '';
+  renderCustoImpTab();
+}
 
 function ccxSub(n){ window.__ccxSub = n; renderCustoImpTab(); }
 
@@ -18981,6 +19038,7 @@ async function ccxBaixarExcel(){
     if(!(parseFloat(p.cambio)>0)){ if(msg) msg.textContent = 'Defina o dólar da DUIMP antes de gerar.'; return; }
     await ccxLoadExcelJS();
     const S = ccxBuildState(p, window.__ccxCatalogo || []);
+    if(window.__ccxTestMode) S.processo = (S.processo||'processo') + ' SIMULACAO';
     if(!S.itens.some(i=>CCX.num(i.qtd)>0)){ if(msg) msg.textContent = 'O processo não tem itens com quantidade.'; return; }
     const blob = await CCX.gerar(ccxUnificarGrupos(S));
     if(!blob){ if(msg) msg.textContent = 'Nada para gerar.'; return; }
@@ -18995,6 +19053,7 @@ async function ccxBaixarExcel(){
 }
 
 function switchTab(tab){
+  if(window.__ccxTestMode && tab!=='custoimp'){ alert('Modo teste ligado: fica só na aba Custo de Importação pra nada ser alterado sem querer. Saia do modo teste pra mudar de aba.'); return; }
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   document.getElementById('tab-'+tab).classList.add('active');
@@ -19467,6 +19526,7 @@ async function removeCustomDoc(key){
 async function autoPersistCurrentProcess(){
   const p = window.__editingProcess;
   if(!p) return;
+  if(window.__ccxTestMode) return false;   // MODO TESTE do Custo de Importação: nada é salvo
   const data = collectProcessFormData();
   if(!data.produto) return false; // processo novo ainda sem nome — evita salvar rascunho vazio sozinho
   const idx = state.processes.findIndex(x=>x.id===data.id);
@@ -19813,6 +19873,7 @@ function collectProcessFormData(){
 
 async function saveProcess(){
   if(!requireEditPermission()) return;
+  if(window.__ccxTestMode){ alert('Modo teste ligado: nada é salvo. Saia do modo teste (aba Custo de Importação) para voltar a salvar o processo.'); return; }
   const saveBtn = document.getElementById('btn-save-process');
   const saveBtnLabel = saveBtn ? saveBtn.textContent : null;
   if(saveBtn){ saveBtn.disabled = true; saveBtn.textContent = 'Salvando…'; }
@@ -19911,6 +19972,7 @@ function closeModal(){
   const overlay = document.getElementById('modal-overlay');
   if(overlay) overlay.remove();
   window.__editingProcess = null;
+  window.__ccxTestMode = false; window.__ccxTestSnap = null;   // fechar o processo descarta qualquer simulação
   window.__confirmFinalizeItem = null;
   if(window.__modalReturnTo){
     const fn = window.__modalReturnTo;
