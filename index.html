@@ -14817,7 +14817,7 @@ function openBulkNcmModal(){
         <div class="form-group"><label>PN (um por linha)</label><textarea id="bulk-ncm-text" rows="9" spellcheck="false" style="width:100%; box-sizing:border-box; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12.5px;" placeholder="PN-001&#10;PN-002&#9;9018.49.90&#10;PN-003"></textarea></div>
         <div id="bulk-ncm-result"></div>
       </div>
-      <div class="modal-footer"><button class="btn" onclick="closeModal()">Fechar</button><button class="btn" id="bulk-ncm-check" onclick="bulkNcmCheck()">Conferir</button><button class="btn btn-primary" id="bulk-ncm-go" onclick="bulkNcmApply()" disabled>Gravar</button></div>
+      <div class="modal-footer"><button class="btn" onclick="closeModal()">Fechar</button><button class="btn" id="bulk-ncm-check" onclick="bulkNcmCheck()">Conferir</button><button class="btn btn-primary" id="bulk-ncm-go" onclick="bulkNcmApply()">Gravar</button></div>
     </div>`;
   document.body.appendChild(overlay);
 }
@@ -14862,14 +14862,12 @@ function bulkNcmRender(plan){
 }
 async function bulkNcmCheck(){
   const res = document.getElementById('bulk-ncm-result'), go = document.getElementById('bulk-ncm-go');
-  if(go) go.disabled = true;
   res.innerHTML = '<div class="form-hint">Conferindo...</div>';
   try{
     const plan = await bulkNcmPlan();
     if(plan.erro){ res.innerHTML = `<div class="form-hint" style="color:var(--ink-red-fg);">${plan.erro}</div>`; return; }
     if(!plan.total){ res.innerHTML = '<div class="form-hint" style="color:var(--ink-amber-fg);">Cole pelo menos um PN.</div>'; return; }
     res.innerHTML = bulkNcmRender(plan);
-    if(go) go.disabled = !plan.preencher.length;
   }catch(err){ console.error(err); res.innerHTML = '<div class="form-hint" style="color:var(--ink-red-fg);">Não foi possível conferir. Tente de novo.</div>'; }
 }
 async function bulkNcmApply(){
@@ -14879,6 +14877,9 @@ async function bulkNcmApply(){
   try{
     const plan = await bulkNcmPlan();   // refaz na hora de gravar: o que já ganhou NCM nesse meio tempo continua sendo pulado
     if(plan.erro){ res.innerHTML = `<div class="form-hint" style="color:var(--ink-red-fg);">${plan.erro}</div>`; return; }
+    if(!plan.total){ res.innerHTML = '<div class="form-hint" style="color:var(--ink-amber-fg);">Cole pelo menos um PN.</div>'; return; }
+    if(!plan.preencher.length){ res.innerHTML = '<div class="form-hint" style="color:var(--ink-amber-fg); font-weight:700;">Nada para gravar: nenhum PN da lista precisa de NCM (ou falta informar a NCM).</div>' + bulkNcmRender(plan); return; }
+    if(!confirm(`Gravar a NCM em ${plan.preencher.length} produto(s)? ${plan.pular.length} serão pulados por já terem NCM.`)) return;
     const userEmail = currentUser ? currentUser.email : '';
     const CHUNK = 400; let feitos = 0;
     for(let i=0;i<plan.preencher.length;i+=CHUNK){
@@ -14901,7 +14902,7 @@ async function bulkNcmApply(){
     console.error(err);
     res.innerHTML = `<div class="form-hint" style="color:var(--ink-red-fg);">Não foi possível gravar: ${escHtmlSimple(err.message||String(err))}</div>`;
   }finally{
-    if(go){ go.textContent = 'Gravar'; go.disabled = true; }
+    if(go){ go.textContent = 'Gravar'; go.disabled = false; }
   }
 }
 
