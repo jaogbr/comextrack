@@ -3031,6 +3031,7 @@ function attachDataListener(){
        viewer) já enxergar os ticks no lugar certo nesta sessão — só o persistState() de
        gravação de volta pro Firestore fica condicionado a ter permissão de edição, igual o
        padrão já usado pro auto-preenchimento de NCM logo abaixo. */
+    const f6RepairChanged = repairF6ParamCollision();
     const blOrderChanged = migrateBLDraftOrder();
     const inicioDtaOrderChanged = migrateInicioDTAOrder();
     const atracacaoOrderChanged = migrateAtracacaoOrder();
@@ -3046,7 +3047,7 @@ function attachDataListener(){
     if(!window.__editingProcess && hasAnyEditAccess()){
       const ncmChanged = autoFillKnownNcmAliquotas();
       const codigosChanged = seedCodigosImpostoParaNcmsConhecidas();
-      if(ncmChanged || codigosChanged || blOrderChanged || inicioDtaOrderChanged || atracacaoOrderChanged || aereoDtaSplitChanged || fase1SapCheckChanged || fase4EntregaAgenteChanged || pagBackfillChanged || provRulesBackfilled) persistState();
+      if(ncmChanged || codigosChanged || f6RepairChanged || blOrderChanged || inicioDtaOrderChanged || atracacaoOrderChanged || aereoDtaSplitChanged || fase1SapCheckChanged || fase4EntregaAgenteChanged || pagBackfillChanged || provRulesBackfilled) persistState();
     }
     document.getElementById('loading').style.display = 'none';
     document.getElementById('app').style.display = 'flex';
@@ -3193,8 +3194,7 @@ const STAGE_DEFS = [
        (o navio já está atracado, mesmo que a carga ainda não tenha sido formalmente
        apresentada/redestinada à Movecta, que é o que "Chegada e presença", agora índice 2,
        continua registrando). */
-    arrivalItemIndex:1,
-    extraFields:[{key:'statusDesembaraco', label:'Status Atual do Desembaraço (descreva livremente)', type:'text'}]},
+    arrivalItemIndex:1},
   {key:'fase7', label:'Fase 7 · Remoção e Entrada', cls:'stamp-remocao',
     items:['Agendamento da remoção','Início da remoção','Recebimento em estoque','Nota fiscal','Devolução do vazio'],
     itemFields:{ 1:[{key:'dataInicioRemocao', label:'Data de Início', type:'date'}], 2:[{key:'dataRecebimentoEstoque', label:'Data de Recebimento', type:'date'}], 3:[{key:'numeroNF', label:'Número da NF', type:'text'}], 4:[{key:'dataDevolucaoContainer', label:'Data da Devolução', type:'date'}] },
@@ -3267,6 +3267,7 @@ function migrateInicioDTAOrder(){
   let changed = false;
   (state.processes||[]).forEach(p=>{
     if(!p || p.tipo==='temporaria') return;
+    if(p.extra && p.extra._f6ParamCanal) return;   // já no layout novo (com "Parametrização do canal"): o tamanho do array não indica formato antigo
     const checklist = p.checklist || {};
     const oldFase6 = Array.isArray(checklist['fase6']) ? checklist['fase6'] : null;
     if(oldFase6 && oldFase6.length===10){
@@ -3289,6 +3290,7 @@ function migrateAtracacaoOrder(){
   let changed = false;
   (state.processes||[]).forEach(p=>{
     if(!p || p.tipo==='temporaria') return;
+    if(p.extra && p.extra._f6ParamCanal) return;   // já no layout novo (com "Parametrização do canal"): o tamanho do array não indica formato antigo
     const checklist = p.checklist || {};
     const oldFase6 = Array.isArray(checklist['fase6']) ? checklist['fase6'] : null;
     if(oldFase6 && oldFase6.length===11){
@@ -3316,6 +3318,7 @@ function migrateAereoDTASplit(){
   let changed = false;
   (state.processes||[]).forEach(p=>{
     if(!p || p.tipo==='temporaria' || p.modal!=='aereo') return;
+    if(p.extra && p.extra._f6ParamCanal) return;   // já no layout novo (com "Parametrização do canal")
     const checklist = p.checklist || {};
     const oldFase6 = Array.isArray(checklist['fase6']) ? checklist['fase6'] : null;
     if(oldFase6 && oldFase6.length===8){
@@ -3326,6 +3329,70 @@ function migrateAereoDTASplit(){
       p.checklist = checklist;
       changed = true;
     }
+  });
+  return changed;
+}
+
+/* REPARO (uma vez por processo): a etapa "Parametrização do canal" aumentou em 1 o tamanho da Fase 6
+   e, por uns dias, as migrações ANTIGAS por tamanho (migrateInicioDTAOrder / migrateAtracacaoOrder /
+   migrateAereoDTASplit) confundiram processos AÉREOS já no layout novo com o formato antigo e
+   embaralharam as marcações da Fase 6 (inseriram posições falsas) a cada sincronização — por isso
+   processos finalizados voltavam com campos por marcar e o que se marcava não ficava salvo.
+   Aqui desfaz o embaralhamento quando o padrão é reconhecível; e, se mesmo assim a Fase 6 ficar
+   incompleta enquanto TODAS as fases depois dela estão completas (só pode ser um processo que já
+   estava concluído), restaura a Fase 6 como concluída. As migrações acima agora ignoram processos
+   marcados com _f6ParamCanal, então isso não se repete. */
+/* BLINDAGEM CONTRA VERSÕES ANTIGAS ABERTAS EM OUTRO PC: as migrações ANTIGAS do app só olham o TAMANHO
+   do array da Fase 6 (8, 10 ou 11 = "formato velho") e, a cada sincronização, reescrevem e salvam
+   sozinhas. No aéreo, o layout novo cai justamente nesses tamanhos. Por isso o array da Fase 6 do
+   aéreo é guardado SEMPRE com 14 posições (as sobras ficam `false`, ninguém lê) — um tamanho que
+   nenhuma versão, antiga ou nova, confunde com formato velho. */
+const F6_AEREO_PAD = 14;
+function padF6Aereo(p){
+  if(!p || p.modal!=='aereo' || !p.extra || !p.extra._f6ParamCanal || !p.checklist || !Array.isArray(p.checklist.fase6)) return false;
+  const a = p.checklist.fase6;
+  if(a.length>=F6_AEREO_PAD) return false;
+  p.checklist.fase6 = a.concat(Array(F6_AEREO_PAD - a.length).fill(false));
+  return true;
+}
+function repairF6ParamCollision(){
+  let changed = false;
+  (state.processes||[]).forEach(p=>{
+    if(!p || p.modal!=='aereo' || !p.extra || !p.extra._f6ParamCanal) return;
+    try{
+      p.checklist = p.checklist || {};
+      const stages = getStagesForProcess(p);
+      const i6 = stages.findIndex(s=>s.key==='fase6');
+      if(i6<0) return;
+      const n6 = stages[i6].items.length;
+      const arr = Array.isArray(p.checklist.fase6) ? p.checklist.fase6.slice() : [];
+      const semCanal = !((p.extra._f6CanalNames||[]).length);
+      let desfez = false;
+      /* Esses tamanhos NUNCA são legítimos num aéreo já no layout novo (sem etapas de canal), então
+         o embaralhamento é desfeito toda vez que aparecer — inclusive se uma aba/aparelho ainda com
+         a versão antiga do app voltar a embaralhar depois. */
+      // aéreo COM transferência (10 itens): 10 → +1 (Início DTA) → +1 (Atracação) = 12, falsos nas posições 1 e 4
+      if(semCanal && n6===10 && arr.length===12 && arr[1]===false && arr[4]===false){
+        p.checklist.fase6 = arr.filter((_,i)=>i!==1 && i!==4); desfez = true;
+      }
+      // aéreo DIRETO (8 itens): 8 → 9, com a posição 1 duplicada na 2
+      else if(semCanal && n6===8 && arr.length===9 && arr[1]===arr[2]){
+        p.checklist.fase6 = arr.filter((_,i)=>i!==2); desfez = true;
+      }
+      const primeiraVez = !p.extra._f6ParamRepaired;
+      if(padF6Aereo(p)) changed = true;
+      if(!desfez && !primeiraVez) return;
+      // Fase 6 ainda incompleta, mas tudo que vem depois está completo: já estava concluído
+      // (só na 1ª vez ou logo depois de desfazer o embaralhamento — nunca impede desmarcar de propósito)
+      if(!stageComplete(p, 'fase6')){
+        const depois = stages.slice(i6+1);
+        if(depois.length && depois.every(s=>stageComplete(p, s.key))) p.checklist.fase6 = Array(n6).fill(true);
+      }
+      p.extra._f6ParamRepaired = true;
+      padF6Aereo(p);
+      p.status = recomputeStatus(p);
+      changed = true;
+    }catch(e){ console.warn('repairF6ParamCollision', p.id, e); }
   });
   return changed;
 }
@@ -3850,7 +3917,7 @@ function computePrevisaoPagamento(p, categoria, modal, condicao, partnerId, over
   if(!base) return { data:null, origem:'auto', regraTexto: describeProvisioningRule(rule), dataBaseLabel: DATA_BASE_LABELS[rule.dataBase], dataBaseValor:null, semDataBase:true };
   const dt = new Date(base+'T00:00:00');
   dt.setDate(dt.getDate() + (parseInt(rule.dias)||0));
-  return { data: dt.toISOString().slice(0,10), origem:'auto', regraTexto: describeProvisioningRule(rule), dataBaseLabel: DATA_BASE_LABELS[rule.dataBase], dataBaseValor: base };
+  return { data: isoDay(dt), origem:'auto', regraTexto: describeProvisioningRule(rule), dataBaseLabel: DATA_BASE_LABELS[rule.dataBase], dataBaseValor: base };
 }
 function describeProvisioningRule(rule){
   const partner = rule.partnerId ? (state.partners.find(pt=>pt.id===rule.partnerId)||{}).empresa : null;
@@ -4426,6 +4493,7 @@ function fmtDate(d){
   const [y,m,dd] = d.split('-');
   return `${dd}/${m}/${y}`;
 }
+function isoDay(d){ return (d instanceof Date && !isNaN(d)) ? d.toISOString().slice(0,10) : ''; }   /* data inválida (digitada errada) vira vazio em vez de derrubar a tela */
 function todayStr(){ return new Date().toISOString().slice(0,10); }
 /* Não depender só de cor pra comunicar risco de prazo — usado nos cards com contagem de dias
    (Em Trânsito, Em Produção, Aguardando Embarque). `dias` é sempre "dias restantes até a
@@ -5120,14 +5188,15 @@ function addDiasUteis(dateStr, n){
   if(!dateStr) return null;
   const feriados = getFeriadosSet();
   let d = new Date(dateStr+'T00:00:00');
+  if(isNaN(d)) return null;
   let added = 0;
   while(added < n){
     d.setDate(d.getDate()+1);
     const dow = d.getDay();
-    const iso = d.toISOString().slice(0,10);
+    const iso = isoDay(d);
     if(dow!==0 && dow!==6 && !feriados.has(iso)) added++;
   }
-  return d.toISOString().slice(0,10);
+  return isoDay(d);
 }
 
 /* PREVISÃO DE ENTRADA EM ESTOQUE — data-alvo variável que avança conforme o processo avança,
@@ -5578,7 +5647,7 @@ function containerReturnDate(p){
   const dias = parseInt(extra.freetime)||0;
   const dt = new Date(baseDate+'T00:00:00');
   dt.setDate(dt.getDate()+dias);
-  return { date: dt.toISOString().slice(0,10) };
+  return { date: isoDay(dt) };
 }
 
 /* Depois que a devolução é marcada como concluída, compara a data efetiva com a data limite
@@ -5617,7 +5686,7 @@ function prazoPrimeiroPeriodoZonaSecundaria(p){
   if(!extra.dataChegadaBetim) return null;
   const dt = new Date(extra.dataChegadaBetim+'T00:00:00');
   dt.setDate(dt.getDate()+10);
-  return dt.toISOString().slice(0,10);
+  return isoDay(dt);
 }
 
 function getProcessAlerts(p){
@@ -6030,8 +6099,14 @@ function showCopyToast(){
    o modal completo (Etapas/Custos/Provisionamento/Itens/Documentos/etc.) — só o resumo do
    ícone de olho, independente de onde ou como clicou. */
 function openProcessCardClick(id){
-  if(!canEdit('processos')){ openProcessViewModal(id); return; }
-  openProcessModal(id);
+  try{
+    if(!canEdit('processos')){ openProcessViewModal(id); return; }
+    openProcessModal(id);
+  }catch(err){
+    console.error('[ComexTrack] falha ao abrir processo', id, err);
+    document.querySelectorAll('.modal-overlay').forEach(e=>e.remove());
+    alert('Não foi possível abrir este processo: '+(err&&err.message||err)+'\n\nEnvie essa mensagem para o suporte.');
+  }
 }
 
 /* =====================================================================================
@@ -6835,7 +6910,7 @@ function renderItensTab(){
       return `
       <div class="item-row">
         <span></span>
-        <span class="item-pn item-pn-link" onclick="openItemMasterProduct('${it.pn.replace(/'/g,"\\'")}')" title="Ver cadastro no Banco de Itens">${it.pn}</span>
+        <span class="item-pn item-pn-link" onclick="openItemMasterProduct('${String(it.pn==null?'':it.pn).replace(/'/g,"\\'")}')" title="Ver cadastro no Banco de Itens">${it.pn==null?'—':it.pn}</span>
         <span class="item-desc">${it.descricao||'—'}${alteradoHtml}</span>
         <span style="font-family:var(--font-text); font-size:10.5px; color:var(--muted);" title="${it.codigoII||''}">${it.codigoII||'—'}</span>
         <input type="text" inputmode="decimal" value="${it.valorUnitarioUsado?fmtNumberBR(it.valorUnitarioUsado):''}" oninput="maskCurrencyInput(this); updateItemField(${idx},'valorUnitarioUsado', parseBRMasked(this.value));" title="Valor unitário usado neste processo" style="font-family:var(--font-text); font-weight:700; font-size:11px; padding:4px 6px;">
@@ -6849,7 +6924,7 @@ function renderItensTab(){
     return `
       <div class="item-row" data-idx="${idx}" ${canEditHere ? `draggable="true" ondragstart="itemDragStart(event, ${idx})" ondragover="itemDragOver(event, ${idx})" ondragleave="itemDragLeave(event)" ondrop="itemDrop(event, ${idx})" ondragend="itemDragEnd(event)"` : ''}>
         ${canEditHere ? `<span class="item-drag-handle" title="Arraste para reordenar">${svgGripIcon()}</span>` : '<span></span>'}
-        <span class="item-pn item-pn-link" onclick="openItemMasterProduct('${it.pn.replace(/'/g,"\\'")}')" title="Ver cadastro no Banco de Itens">${it.pn}</span>
+        <span class="item-pn item-pn-link" onclick="openItemMasterProduct('${String(it.pn==null?'':it.pn).replace(/'/g,"\\'")}')" title="Ver cadastro no Banco de Itens">${it.pn==null?'—':it.pn}</span>
         <span class="item-desc">${it.descricao||'—'}${alteradoHtml}</span>
         <span style="font-family:var(--font-text); font-size:10.5px; color:var(--muted);" title="${it.codigoII||''}">${it.codigoII||'—'}</span>
         <span style="font-family:var(--font-text); font-weight:700; font-size:11px;">${fmtUSD(parseFloat(it.valorUnitarioUsado)||0)}</span>
@@ -8091,7 +8166,7 @@ async function quickAddProductAndItem(pn){
 
 function renderHistoryTab(){
   const p = window.__editingProcess;
-  const events = (p.history||[]).slice().sort((a,b)=>b.ts-a.ts);
+  const events = (Array.isArray(p.history)?p.history:[]).filter(e=>e&&typeof e==='object').slice().sort((a,b)=>(b.ts||0)-(a.ts||0));
   const el = document.getElementById('history-list');
   if(!el) return;
   if(!events.length){
@@ -8102,7 +8177,7 @@ function renderHistoryTab(){
     <div class="history-item">
       <div class="history-date">${formatHistoryDate(ev.ts)}</div>
       <div class="history-title">${ev.icon} ${ev.title}</div>
-      ${ev.detail?`<div class="history-detail">${ev.detail.replace(/\n/g,'<br>')}</div>`:''}
+      ${ev.detail?`<div class="history-detail">${String(ev.detail).replace(/\n/g,'<br>')}</div>`:''}
       ${ev.manual?`<div class="history-actions">
         <button class="btn" style="padding:4px 9px;font-size:11px;" onclick="editManualHistoryEvent('${ev.id}')">Editar</button>
         <button class="btn btn-danger" style="padding:4px 9px;font-size:11px;" onclick="deleteManualHistoryEvent('${ev.id}')">Excluir</button>
@@ -8118,7 +8193,7 @@ function renderHistoryTab(){
    não precisam de tratamento — usam o próprio título. */
 function narrativeLine(ev){
   const dt = new Date(ev.ts);
-  const dataEvento = fmtDate(dt.toISOString().slice(0,10));
+  const dataEvento = fmtDate(isoDay(dt));
   const horaEvento = dt.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
   const quando = `Alterado em ${dataEvento} às ${horaEvento}`;
   if(ev.manual){
@@ -8617,7 +8692,7 @@ function buildFollowUpTableRow(p){
     if(baseChegadaZP && extra.freetime){
       const dt = new Date(baseChegadaZP+'T00:00:00');
       dt.setDate(dt.getDate() + (parseInt(extra.freetime)||0) - 1);
-      devolucao = fmtDate(dt.toISOString().slice(0,10));
+      devolucao = fmtDate(isoDay(dt));
     }
   } else {
     devolucao = '-';
@@ -10343,7 +10418,7 @@ function computeVencimentoPagamento(p){
   }
   const dt = new Date(prontidao+'T00:00:00');
   dt.setDate(dt.getDate() + dias);
-  return dt.toISOString().slice(0,10);
+  return isoDay(dt);
 }
 
 /* PROVISIONAMENTO — Gerar E-mail: resumo pro time (Financeiro/SAP), seguindo o layout de
@@ -10855,6 +10930,7 @@ function injectParametrizacaoCanal(p, st){
     arr.splice(at, 0, !!p.extra.canalDesembaraco || jaPassou);
     p.checklist.fase6 = arr;
     p.extra._f6ParamCanal = true;
+    padF6Aereo(p);
   }
   const items = st.items.slice(0,at).concat([PARAM_CANAL_LABEL], st.items.slice(at));
   const itemFields = {};
@@ -11047,6 +11123,9 @@ function stageInfoFor(p, key){ const stages=getStagesForProcess(p); return stage
 
 function initProcessData(p){
   p.extra = p.extra || {};
+  if(p.history!==undefined && !Array.isArray(p.history)) p.history = [];
+  else if(Array.isArray(p.history) && p.history.some(e=>!e||typeof e!=='object')) p.history = p.history.filter(e=>e&&typeof e==='object');
+  if(p.itens!==undefined && !Array.isArray(p.itens)) p.itens = [];
   p.payments = p.payments || {};
   p.checklist = p.checklist || {};
   p.docs = p.docs || {};
@@ -11083,6 +11162,7 @@ function initProcessData(p){
       p.checklist[s.key] = s.items.map((_,i)=> existing[i]===true);
     }
   });
+  padF6Aereo(p);   // mantém o tamanho blindado da Fase 6 do aéreo (ver F6_AEREO_PAD)
   return p;
 }
 
@@ -16515,7 +16595,7 @@ function aguardandoEmbarqueCard(p){
 function desembaracoCard(p){
   const fornecedor = state.suppliers.find(s=>s.id===p.supplierId);
   const extra = p.extra || {};
-  const statusText = extra.statusDesembaraco || currentStepLabel(p);
+  const statusText = currentStepLabel(p);   // campo livre "Status Atual do Desembaraço" removido a pedido — o status vem sempre da etapa atual
   const infoParts = [];
   /* Pedido explícito: mesmo já estando em desembaraço, manter visível quando a carga chegou
      ao Brasil e quando chegou ao recinto — os dois marcos separados (ver
@@ -17966,24 +18046,32 @@ function openProcessModal(id){
     </div>
   `;
   document.body.appendChild(overlay);
-  toggleIcmsField();
-  refreshSiscomexDisplay();
-  updateCostPreview();
-  renderEtapasTab();
-  initTemperaturaUI(p);
-  initAeroportoUI(p);
-  renderHistoryTab();
+  /* Cada parte do modal é montada isolada: se um processo tiver um dado fora do padrão numa aba
+     (item sem PN, evento de histórico quebrado, data inválida...), só aquela aba fica com
+     aviso — o processo SEMPRE abre, e o erro vai pro console pra ser corrigido. */
+  const ccxSafe = (nome, fn)=>{ try{ fn(); }catch(err){ console.error('[ComexTrack] falha ao montar "'+nome+'" do processo', err); window.__modalFalhas = (window.__modalFalhas||[]).concat(nome+': '+(err&&err.message||err)); } };
+  window.__modalFalhas = [];
+  ccxSafe('campos gerais', ()=>{ toggleIcmsField(); refreshSiscomexDisplay(); updateCostPreview(); });
+  ccxSafe('etapas', ()=>renderEtapasTab());
+  ccxSafe('temperatura/aeroporto', ()=>{ initTemperaturaUI(p); initAeroportoUI(p); });
+  ccxSafe('histórico', ()=>renderHistoryTab());
   editingItemIds = new Set();
-  renderItensTab();
-  renderDuimpMemoriaTab();
-  document.getElementById('desempenho-content').innerHTML = renderDesempenhoTab();
-  renderDocsTab();
-  renderProvisionamentoTab();
+  ccxSafe('itens', ()=>renderItensTab());
+  ccxSafe('memória de cálculo', ()=>renderDuimpMemoriaTab());
+  ccxSafe('desempenho', ()=>{ document.getElementById('desempenho-content').innerHTML = renderDesempenhoTab(); });
+  ccxSafe('documentos', ()=>renderDocsTab());
+  ccxSafe('provisionamento', ()=>renderProvisionamentoTab());
   window.__lotesResultados = p.lotesExtraidos || null;
-  renderLotesTab();
+  ccxSafe('lotes', ()=>renderLotesTab());
   window.__preAnaliseFilters = { search:'', ncm:'', registroMs:'', situacao:'todos' };
-  renderPreAnaliseTab();
-  renderDuimpTab();
+  ccxSafe('pré-análise', ()=>renderPreAnaliseTab());
+  ccxSafe('DUIMP', ()=>renderDuimpTab());
+  if(window.__modalFalhas.length){
+    const bar = document.createElement('div');
+    bar.style.cssText = 'margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#fff4e5;color:#8a4b00;font-size:12px;border:1px solid #f1c27d;';
+    bar.textContent = 'Este processo abriu, mas '+window.__modalFalhas.length+' parte(s) não carregaram por causa de dados fora do padrão: '+window.__modalFalhas.join(' · ');
+    const mb = overlay.querySelector('.modal-body'); if(mb) mb.insertBefore(bar, mb.firstChild);
+  }
   if(!existing) fetchDollarQuoteIfNeeded();
   ensureMasterDataForProcess();
 }
