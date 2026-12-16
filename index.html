@@ -5223,7 +5223,7 @@ function computePrevisaoEntradaEstoque(p){
     chain = [
       { key:'chegadaBrasil', label:'Chegada ao Brasil', dias:0, getData:()=>chegadaInfo.confirmada?chegadaInfo.data:null },
       { key:'movecta', label:'Chegada à Movecta', dias:2, getData:()=>extra.dataChegadaZonaPrimaria||null },
-      { key:'dta', label:'Início da DTA', dias:2, getData:()=>extra.dataInicioDTA||null },
+      { key:'dta', label:'Início da DTA', dias:2, getData:()=>extra.dataInicioDTA||null, getAgendada:()=>extra.dataAgendamentoDTA||null },
       { key:'recinto', label:'Chegada ao recinto de Betim', dias:1, getData:()=>{ const r=getChegadaRecintoInfo(p); return r.confirmada?r.data:null; } },
       { key:'duimp', label:'Registro da DUIMP', dias:1, getData:()=>extra.dataRegistroDUIMP||null },
       { key:'desembaraco', label:'Desembaraço', dias:1, getData:()=>extra.dataDesembaraco||null },
@@ -5234,7 +5234,7 @@ function computePrevisaoEntradaEstoque(p){
   } else if(getCondicaoAereo(p)==='AEREO_COM_TRANSFERENCIA'){
     chain = [
       { key:'chegada1o', label:'Chegada ao 1º aeroporto no Brasil', dias:0, getData:()=>chegadaInfo.confirmada?chegadaInfo.data:null },
-      { key:'dta', label:'Início da DTA', dias:2, getData:()=>extra.dataInicioDTA||null },
+      { key:'dta', label:'Início da DTA', dias:2, getData:()=>extra.dataInicioDTA||null, getAgendada:()=>extra.dataAgendamentoDTA||null },
       { key:'recinto', label:'Chegada ao recinto/aeroporto final', dias:1, getData:()=>{ const r=getChegadaRecintoInfo(p); return r.confirmada?r.data:null; } },
       { key:'duimp', label:'Registro da DUIMP', dias:1, getData:()=>extra.dataRegistroDUIMP||null },
       { key:'desembaraco', label:'Desembaraço', dias:1, getData:()=>extra.dataDesembaraco||null },
@@ -5260,7 +5260,11 @@ function computePrevisaoEntradaEstoque(p){
   chain.forEach((step,i)=>{
     const confirmada = step.getData();
     let data;
+    /* DTA agendada (mesmo sem ter iniciado) já ancora a previsão: a data agendada vira a base
+       dos marcos seguintes. Quando o início real for marcado, ele substitui o agendamento. */
+    const agendada = (!confirmada && step.getAgendada) ? step.getAgendada() : null;
     if(confirmada) data = confirmada;
+    else if(agendada) data = agendada;
     else if(i===0) data = chegadaBase;
     else data = addDiasUteis(runningDate, step.dias);
     // Explicação de como a data chegou ali (popup de histórico): base anterior, dias úteis somados
@@ -5268,7 +5272,7 @@ function computePrevisaoEntradaEstoque(p){
     const anterior = i>0 ? marcos[i-1] : null;
     const projetadaPadrao = (i>0) ? addDiasUteis(runningDate, step.dias) : null;
     const desvio = (confirmada && projetadaPadrao) ? daysBetween(projetadaPadrao, data) : null;
-    marcos.push({ key:step.key, label:step.label, data, confirmada: !!confirmada,
+    marcos.push({ key:step.key, label:step.label, data, confirmada: !!confirmada, agendada: !!agendada,
       dias: step.dias, baseLabel: anterior ? anterior.label : null, baseData: anterior ? anterior.data : null,
       projetadaPadrao, desvio, canalExtra: step.key==='desembaraco' ? canalExtra : 0,
       primeiro: i===0 });
@@ -5313,6 +5317,8 @@ function openPrevisaoEstoqueHistorico(p){
         }
       } else if(m.primeiro){
         como = `Chegada prevista informada no processo (${fmtDate(m.data)}) — ainda não confirmada.`;
+      } else if(m.agendada){
+        como = `DTA agendada para ${fmtDate(m.data)} — as etapas seguintes já contam a partir dessa data. Quando o início for marcado, vale a data real do início.`;
       } else {
         const extraCanal = m.canalExtra ? ` (inclui +${m.canalExtra} do canal ${pe.canal})` : '';
         como = m.dias===0
@@ -5321,7 +5327,7 @@ function openPrevisaoEstoqueHistorico(p){
       }
       const atrasada = !m.confirmada && m.data && m.data < hoje;
       const cor = m.confirmada ? 'var(--ink-green-fg)' : (atrasada ? '#bd5e45' : 'var(--muted)');
-      const tag = m.confirmada ? 'confirmado' : (atrasada ? 'previsto · data já passou' : (prox ? 'próxima etapa' : 'previsto'));
+      const tag = m.confirmada ? 'confirmado' : (m.agendada ? (atrasada ? 'agendada · data já passou' : 'agendada') : (atrasada ? 'previsto · data já passou' : (prox ? 'próxima etapa' : 'previsto')));
       return `
         <div style="display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--border);">
           <div style="width:22px; flex:none; text-align:center; font-weight:700; color:${cor};">${m.confirmada?'✓':'○'}</div>
@@ -18290,7 +18296,7 @@ function changeProcessType(tipo){
 
 
 const CCX = (function(){
-  var S, R;
+  var S, R, SIM = false;
   function num(s) {
     if (typeof s === 'number') return isFinite(s) ? s : 0;
     s = String(s == null ? '' : s).trim().replace(/\s/g, '');
@@ -19065,12 +19071,33 @@ function calcular(state) {
     montaPainel(wb, wsP, { linhas: linhas, n: n, m: m, T: T, tf: tf, tu: tu, moeda: moeda, slotK: slotK, outrasK: outrasK,
                           C_FIRST: C_FIRST, C_TOT: C_TOT, R_FIRST: R_FIRST, D_FIRST: D_FIRST, cAdu: cAdu, cLoc: cLoc });
     montaDespesa(wb, wsE, { T: T, tf: tf, tu: tu, slotK: slotK, outrasK: outrasK, C_TOT: C_TOT });
+    if (SIM) aplicaTagSimulacao(wb, [wsP, wsE, wsC, wsD, wsR, wsN]);
     var buf = await wb.xlsx.writeBuffer();
     return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
+  /* Planilha idêntica à do custo real; só recebe a identificação de SIMULAÇÃO: título em vermelho no topo
+     de cada aba, cor das abas e cabeçalho de impressão. Nenhum valor/fórmula é alterado. */
+  function aplicaTagSimulacao(wb, abas) {
+    var RED = 'FFB42318', TXT = '⚠ SIMULAÇÃO — NÃO É CUSTO REAL';
+    wb.title = 'SIMULAÇÃO — custo de importação';
+    abas.forEach(function (ws) {
+      ws.properties.tabColor = { argb: RED };
+      ws.headerFooter = { oddHeader: '&C&B&KB42318' + TXT };
+      var c1 = ws.getCell('B1');
+      var vazia = c1.value === null || c1.value === undefined || c1.value === '';
+      if (vazia) {
+        var linhaVazia = true; ws.getRow(1).eachCell({ includeEmpty: false }, function () { linhaVazia = false; });
+        if (linhaVazia) { c1.value = TXT; c1.font = { name: 'Calibri', size: 14, bold: true, color: { argb: RED } }; c1.alignment = { horizontal: 'left', vertical: 'middle' }; }
+        else { var r = ws.rowCount + 2; var cc = ws.getCell(r, 2); cc.value = TXT; cc.font = { name: 'Calibri', size: 12, bold: true, color: { argb: RED } }; }
+      } else {
+        c1.value = '⚠ SIMULAÇÃO — ' + c1.value;
+        var f = c1.font || {}; c1.font = { name: f.name || 'Calibri', size: f.size || 16, bold: true, color: { argb: RED } };
+      }
+    });
+  }
   function fobFatTotal(linhas) { var s = 0; linhas.forEach(function (x) { s += x.l.qtd * num(x.it.fob); }); return s; }
   function calcula(state) { S = state; R = calcular(estadoCalculo()); return R; }
-  async function gerar(state) { S = state; S.moedaFat = 'USD'; R = calcular(estadoCalculo()); return montaExcel(); }
+  async function gerar(state, opts) { S = state; S.moedaFat = 'USD'; SIM = !!(opts && opts.simulacao); R = calcular(estadoCalculo()); try{ return await montaExcel(); } finally { SIM = false; } }
   function despImport(state) { S = state; S.moedaFat = 'USD'; R = calcular(estadoCalculo()); return despImportCalc(); }
   return { calcula: calcula, gerar: gerar, num: num, despImport: despImport };
 })();
@@ -19383,12 +19410,12 @@ async function renderCustoImpTab(){
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         ${canEditHere?`<button class="btn ${testMode?'ccx-test-on':''}" onclick="ccxToggleTestMode()" title="Simule valores (câmbio, FOB, quantidades, despesas) sem salvar nada no processo">${testMode?'Sair do modo teste':(p.custoImpSim?'Modo teste (há simulação salva)':'Modo teste')}</button>`:''}
         ${canEditHere?`<button class="btn" onclick="ccxRecarregarDespesas()" title="Refaz os valores das despesas a partir do processo (Custos, Memória e pagamentos)">Recarregar despesas do processo</button>`:''}
-        <button class="btn btn-primary" id="ccx-btn-xlsx" onclick="ccxBaixarExcel()">Gerar Excel</button>
+        <button class="btn btn-primary" id="ccx-btn-xlsx" onclick="ccxBaixarExcel()" title="${testMode?'Mesma planilha do custo real, identificada como SIMULAÇÃO':''}">${testMode?'Gerar Excel (simulação)':'Gerar Excel'}</button>
       </div>
     </div>
-    ${testMode?`<div class="ccx-test-banner"><b>MODO TESTE — nada é salvo.</b> Mude câmbio, FOB e quantidade por item, despesas e créditos à vontade para simular o custo unitário; use <b>Salvar simulação</b> para reabri-la depois; ao sair (ou fechar o processo) o processo real volta ao que estava. O Excel gerado sai marcado como SIMULAÇÃO.
+    ${testMode?`<div class="ccx-test-banner"><b>MODO TESTE — nada é salvo.</b> Mude câmbio, FOB e quantidade por item, despesas e créditos à vontade para simular o custo unitário; use <b>Salvar simulação</b> para reabri-la depois; ao sair (ou fechar o processo) o processo real volta ao que estava. O Excel gerado é igual ao do custo real, identificado como SIMULAÇÃO.
       ${p.custoImpSim?`<div style="margin-top:4px;">Simulação salva em <b>${new Date(p.custoImpSim.savedAt).toLocaleString('pt-BR')}</b>.</div>`:''}
-      <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;"><button class="btn btn-primary" onclick="ccxSalvarSimulacao()" title="Guarda esta simulação no processo; ao entrar no modo teste de novo ela volta como está">Salvar simulação</button><button class="btn" onclick="ccxLimparSimulacao()" title="Volta tudo ao original e apaga a simulação salva">Limpar simulação</button><button class="btn" id="ccx-btn-sim-xlsx" onclick="ccxBaixarExcelSimulacao()" title="Gera uma planilha deixando claro que é uma simulação, comparando com o custo real do processo">Excel da simulação</button><button class="btn" onclick="ccxToggleTestMode()">Sair do modo teste</button></div></div>`:''}
+      <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;"><button class="btn btn-primary" onclick="ccxSalvarSimulacao()" title="Guarda esta simulação no processo; ao entrar no modo teste de novo ela volta como está">Salvar simulação</button><button class="btn" onclick="ccxLimparSimulacao()" title="Volta tudo ao original e apaga a simulação salva">Limpar simulação</button><button class="btn" onclick="ccxToggleTestMode()">Sair do modo teste</button></div></div>`:''}
     ${semCambio}
     <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; background:var(--paper); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-bottom:14px;">
       <div>
@@ -19632,131 +19659,7 @@ function ccxRecarregarDespesas(){
 
 /* EXCEL DA SIMULAÇÃO — planilha própria (não é o modelo oficial de custo), marcada como SIMULAÇÃO em todas as
    abas, com as premissas usadas e, item a item, o custo simulado ao lado do custo real do processo. */
-async function ccxBaixarExcelSimulacao(){
-  const p = window.__editingProcess; if(!p || !window.__ccxTestMode) return;
-  const btn = document.getElementById('ccx-btn-sim-xlsx'), msg = document.getElementById('ccx-msg');
-  if(btn) btn.disabled = true;
-  try{
-    if(!(parseFloat(p.cambio)>0)){ if(msg) msg.textContent = 'Defina o dólar (DUIMP/simulado) antes de gerar.'; return; }
-    await ccxLoadExcelJS();
-    const cat = window.__ccxCatalogo || [];
-    const clone = o=>JSON.parse(JSON.stringify(o));
-    const S = ccxBuildState(p, cat), R = CCX.calcula(clone(S)), T = R.totais;
-    const realP = clone(window.__ccxTestSnap || p);
-    const S0 = ccxBuildState(realP, cat), R0 = CCX.calcula(clone(S0)), T0 = R0.totais;
-    if(!S.itens.some(i=>CCX.num(i.qtd)>0)){ if(msg) msg.textContent = 'O processo não tem itens com quantidade.'; return; }
-    const num = CCX.num;
-    const agora = new Date();
-    const quando = agora.toLocaleString('pt-BR');
-    const ref = (S.processo||'processo');
-    const wb = new ExcelJS.Workbook();
-    wb.creator = 'ComexTrack'; wb.created = agora;
-    const RED='FFB42318', AMB='FFFFF2CC', HDR='FF1F2A44', GREY='FFF2F4F7';
-    const brl = '"R$" #,##0.00', usd = '"US$" #,##0.00';
-    const faixa = (ws, row, texto, cor, altura, ate)=>{
-      ws.mergeCells(row,1,row,ate); const c = ws.getCell(row,1); c.value = texto;
-      c.font = { bold:true, color:{argb:'FFFFFFFF'}, size:row===1?15:11 }; c.alignment = { vertical:'middle', horizontal:'left', wrapText:true, indent:1 };
-      c.fill = { type:'pattern', pattern:'solid', fgColor:{argb:cor} }; ws.getRow(row).height = altura;
-    };
-    const cab = (ws, row, vals)=>{ vals.forEach((v,i)=>{ const c = ws.getCell(row,i+1); c.value=v; c.font={bold:true,color:{argb:'FFFFFFFF'}}; c.fill={type:'pattern',pattern:'solid',fgColor:{argb:HDR}}; c.alignment={vertical:'middle',horizontal:i<3?'left':'center',wrapText:true}; c.border={bottom:{style:'thin',color:{argb:'FF98A2B3'}}}; }); ws.getRow(row).height=34; };
-
-    /* ---- Aba 1: Simulação ---- */
-    const ws = wb.addWorksheet('SIMULAÇÃO', { properties:{tabColor:{argb:RED}}, views:[{state:'frozen', ySplit:0}] });
-    const NC = 14;
-    ws.columns = [14,34,13,8,13,13,15,15,16,16,15,15,15,11].map(w=>({width:w}));
-    faixa(ws,1,'⚠ SIMULAÇÃO DE CUSTO DE IMPORTAÇÃO — NÃO É O CUSTO REAL', RED, 30, NC);
-    faixa(ws,2,'Valores HIPOTÉTICOS gerados no Modo teste do ComexTrack, para consulta de outro departamento. Não substituem o custo oficial do processo, que NÃO foi alterado por esta simulação. Câmbio, FOB, quantidades e despesas abaixo podem diferir dos reais.', 'FFD92D20', 44, NC);
-    ws.getCell(4,1).value='Processo:'; ws.getCell(4,2).value = ref; ws.getCell(4,1).font={bold:true}; ws.getCell(4,2).font={bold:true};
-    ws.getCell(5,1).value='Fornecedor:'; ws.getCell(5,2).value = S.fornecedor||'—'; ws.getCell(5,1).font={bold:true};
-    ws.getCell(6,1).value='Gerado em:'; ws.getCell(6,2).value = quando; ws.getCell(6,1).font={bold:true};
-
-    ws.getCell(8,1).value='PREMISSAS DA SIMULAÇÃO'; ws.getCell(8,1).font={bold:true,color:{argb:RED}};
-    const cd = n=>num(n)>0 ? num(n) : null;
-    const prem = [
-      ['Dólar DI / DUIMP (R$)', cd(S.taxaUsd), cd(S0.taxaUsd)],
-      ['Dólar de pagamento (R$)', cd(S.taxaPag), cd(S0.taxaPag)],
-      ['Créditos considerados (custo líquido)', ['ipi','pis','cofins','icms'].filter(k=>(S.creditos||{})[k]).map(k=>k.toUpperCase()).join(', ')||'nenhum', ['ipi','pis','cofins','icms'].filter(k=>(S0.creditos||{})[k]).map(k=>k.toUpperCase()).join(', ')||'nenhum'],
-    ];
-    cab(ws,9,['Premissa','','','Simulado','','Real (processo)']); ws.mergeCells(9,1,9,3); ws.mergeCells(9,4,9,5);
-    prem.forEach((r,i)=>{ const row=10+i; ws.mergeCells(row,1,row,3); ws.mergeCells(row,4,row,5);
-      ws.getCell(row,1).value=r[0];
-      const a=ws.getCell(row,4), b=ws.getCell(row,6);
-      a.value = r[1]==null?'em branco':r[1]; b.value = r[2]==null?'em branco':r[2];
-      if(typeof r[1]==='number') a.numFmt='#,##0.0000'; if(typeof r[2]==='number') b.numFmt='#,##0.0000';
-      a.fill={type:'pattern',pattern:'solid',fgColor:{argb:AMB}}; a.font={bold:true}; a.alignment={horizontal:'center'}; b.alignment={horizontal:'center'}; });
-
-    const h0 = 15;
-    ws.getCell(h0-1,1).value='CUSTO POR ITEM — SIMULADO × REAL'; ws.getCell(h0-1,1).font={bold:true,color:{argb:RED}};
-    cab(ws,h0,['PN','Descrição','NCM','Qtd (sim.)','FOB un. US$ (sim.)','FOB un. US$ (real)','FOB (R$) sim.','Impostos (R$) sim.','Frete e despesas (R$) sim.','CUSTO TOTAL (R$) sim.','CUSTO UNIT. (R$) SIMULADO','Custo unit. (R$) real','Diferença unit. (R$)','Dif. %']);
-    let r = h0+1;
-    S.itens.forEach((it,i)=>{
-      const l = R.linhas[i]||{};
-      const j0 = S0.itens.findIndex(x=>x.id===it.id); const l0 = j0>=0 ? (R0.linhas[j0]||{}) : null;
-      const unit = l.unitario||0, unit0 = l0 ? (l0.unitario||0) : null;
-      const vals = [it.pn, it.desc, it.ncm||'—', num(it.qtd), num(it.fob), j0>=0?num(S0.itens[j0].fob):null, l.fob||0,
-        (l.ii||0)+(l.ipi||0)+(l.pis||0)+(l.cofins||0)+(l.icms||0), (l.aduaneiras||0)+(l.outras||0), l.total||0, unit, unit0,
-        unit0==null?null:unit-unit0, (unit0 && unit0>0)?(unit-unit0)/unit0:null];
-      vals.forEach((v,c)=>{ const cell = ws.getCell(r,c+1); cell.value = v;
-        if(c===4||c===5) cell.numFmt = usd; else if(c>=6&&c<=12) cell.numFmt = brl; else if(c===13) cell.numFmt='0.0%'; else if(c===3) cell.numFmt='#,##0';
-        if(c===3||c===4||c===9||c===10) { cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:AMB}}; }
-        if(c===10) cell.font={bold:true}; cell.border={bottom:{style:'hair',color:{argb:'FFD0D5DD'}}}; });
-      r++;
-    });
-    const tot = ['TOTAL','','',T.qtd,null,null,T.fob,T.ii+T.ipi+T.pis+T.cofins+T.icms,T.aduaneiras+T.outras,T.total,null,null,null,null];
-    tot.forEach((v,c)=>{ const cell = ws.getCell(r,c+1); cell.value=v; cell.font={bold:true}; cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:GREY}}; if(c>=6&&c<=9) cell.numFmt=brl; if(c===3) cell.numFmt='#,##0'; cell.border={top:{style:'thin'}}; });
-    r += 2;
-    ws.getCell(r,1).value='RESUMO'; ws.getCell(r,1).font={bold:true,color:{argb:RED}}; r++;
-    cab(ws,r,['Indicador','','','Simulado','','Real (processo)','Diferença']); ws.mergeCells(r,1,r,3); ws.mergeCells(r,4,r,5); r++;
-    [['Custo total (R$)',T.total,T0.total,brl],['Custo líquido, após créditos (R$)',T.liquido,T0.liquido,brl],['Fator sobre o FOB (x)',T.fator||0,T0.fator||0,'0.00"x"']].forEach(x=>{
-      ws.mergeCells(r,1,r,3); ws.mergeCells(r,4,r,5);
-      ws.getCell(r,1).value=x[0];
-      const a=ws.getCell(r,4), b=ws.getCell(r,6), d=ws.getCell(r,7); a.value=x[1]; b.value=x[2]; d.value=x[1]-x[2]; [a,b,d].forEach(c=>c.numFmt=x[3]);
-      a.fill={type:'pattern',pattern:'solid',fgColor:{argb:AMB}}; a.font={bold:true}; r++; });
-    r++; faixa(ws,r,'Fim da simulação — documento de consulta. Não usar como custo oficial.', RED, 24, NC);
-    ws.headerFooter = { oddHeader:'&C&B&KB42318SIMULAÇÃO — NÃO É CUSTO REAL', oddFooter:'&LSimulação '+ref+'&RPágina &P de &N' };
-    ws.pageSetup = { orientation:'landscape', fitToPage:true, fitToWidth:1, fitToHeight:0 };
-
-    /* ---- Aba 2: Despesas ---- */
-    const wd = wb.addWorksheet('Despesas simuladas', { properties:{tabColor:{argb:RED}} });
-    wd.columns = [40,9,16,16,16,12,17,17].map(w=>({width:w}));
-    faixa(wd,1,'⚠ SIMULAÇÃO — despesas consideradas (valores hipotéticos)', RED, 28, 8);
-    cab(wd,3,['Despesa','Moeda','Valor simulado','Valor real','Ratear por','Aduaneira?','Em R$ (simulado)','Em R$ (real)']);
-    const rateioNome = {peso:'Peso',fob:'Valor FOB',igual:'Igual por item',qtd:'Quantidade'};
-    let rd = 4;
-    S.despesas.forEach((d,k)=>{
-      const d0 = S0.despesas[k]; const v = num(d.valor), v0 = d0?num(d0.valor):0; const em = T.porDespesa[k]||0, em0 = T0.porDespesa[k]||0;
-      if(!(v>0 || v0>0 || em>0 || em0>0)) return;
-      const row = [d.nome||'', d.moeda||'', v||null, v0||null, rateioNome[d.rateio]||d.rateio||'', d.aduaneiro?'Sim':'Não', em, em0];
-      row.forEach((x,c)=>{ const cell = wd.getCell(rd,c+1); cell.value=x; if(c===2||c===3) cell.numFmt = d.moeda==='USD'?usd:brl; if(c>=6) cell.numFmt=brl; if(c===2||c===6) cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:AMB}}; cell.border={bottom:{style:'hair',color:{argb:'FFD0D5DD'}}}; });
-      rd++;
-    });
-    wd.getCell(rd,1).value='TOTAL'; wd.getCell(rd,1).font={bold:true};
-    wd.getCell(rd,7).value = T.porDespesa.reduce((a,b)=>a+b,0); wd.getCell(rd,8).value = T0.porDespesa.reduce((a,b)=>a+b,0);
-    [7,8].forEach(c=>{ wd.getCell(rd,c).numFmt=brl; wd.getCell(rd,c).font={bold:true}; });
-    wd.headerFooter = { oddHeader:'&C&B&KB42318SIMULAÇÃO — NÃO É CUSTO REAL' };
-
-    /* ---- Aba 3: Como ler ---- */
-    const wl = wb.addWorksheet('Como ler', { properties:{tabColor:{argb:RED}} });
-    wl.columns = [120];
-    faixa(wl,1,'⚠ SIMULAÇÃO — como ler esta planilha', RED, 28, 1);
-    ['Esta planilha é uma SIMULAÇÃO de custo de importação, feita no Modo teste do ComexTrack. Ela NÃO representa o custo real do processo.',
-     'Células em amarelo são os valores simulados (os que podem ter sido alterados em relação ao processo real).',
-     '"Real (processo)" mostra, para comparação, o que o ComexTrack calcula com os dados reais do processo, sem a simulação.',
-     'Custo unitário = custo total do item (FOB + impostos + frete e despesas rateados) ÷ quantidade, em R$, com o dólar informado.',
-     'Câmbio, FOB e quantidades são os informados na simulação; despesas e créditos seguem as premissas listadas na aba SIMULAÇÃO.',
-     'Nada desta simulação foi gravado no processo: o custo oficial continua o mesmo.',
-     'Gerado em '+quando+' · Processo '+ref+'.'].forEach((t,i)=>{ const c = wl.getCell(3+i,1); c.value=t; c.alignment={wrapText:true,vertical:'top'}; wl.getRow(3+i).height=34; });
-
-    const buf = await wb.xlsx.writeBuffer();
-    const blob = new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-    const nome = 'SIMULACAO-custo-importacao-' + String(ref).replace(/[^\w\-]+/g,'_') + '-' + agora.toISOString().slice(0,10) + '.xlsx';
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome;
-    document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-    if(msg) msg.textContent = 'Excel da simulação gerado: ' + nome;
-  }catch(e){
-    console.error(e); if(msg) msg.textContent = 'Não foi possível gerar o Excel da simulação: ' + (e.message||e);
-  }finally{ if(btn) btn.disabled = false; }
-}
+async function ccxBaixarExcelSimulacao(){ return ccxBaixarExcel(); }   /* mesmo gerador do custo real, com a tag de SIMULAÇÃO */
 
 /* Excel: Confins (2 NFs) e DTA (1 NF por container) saem unificados numa linha só, com os impostos somados. */
 function ccxUnificarGrupos(S){
@@ -19790,11 +19693,11 @@ async function ccxBaixarExcel(){
     if(!(parseFloat(p.cambio)>0)){ if(msg) msg.textContent = 'Defina o dólar da DUIMP antes de gerar.'; return; }
     await ccxLoadExcelJS();
     const S = ccxBuildState(p, window.__ccxCatalogo || []);
-    if(window.__ccxTestMode) S.processo = (S.processo||'processo') + ' SIMULACAO';
+    const sim = !!window.__ccxTestMode;
     if(!S.itens.some(i=>CCX.num(i.qtd)>0)){ if(msg) msg.textContent = 'O processo não tem itens com quantidade.'; return; }
-    const blob = await CCX.gerar(ccxUnificarGrupos(S));
+    const blob = await CCX.gerar(ccxUnificarGrupos(S), { simulacao: sim });
     if(!blob){ if(msg) msg.textContent = 'Nada para gerar.'; return; }
-    const nome = 'custo-importacao-' + String(S.processo||'processo').replace(/[^\w\-]+/g,'_') + '.xlsx';
+    const nome = (sim ? 'SIMULACAO-' : '') + 'custo-importacao-' + String(S.processo||'processo').replace(/[^\w\-]+/g,'_') + (sim ? '-' + todayStr() : '') + '.xlsx';
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome;
     document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
     if(msg) msg.textContent = 'Planilha gerada: ' + nome;
