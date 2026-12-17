@@ -7105,9 +7105,14 @@ async function itemDrop(ev, idx){
   if(from===null || from===idx) return;
   const p = window.__editingProcess;
   const itens = p.itens || [];
+  const rowsBefore = Array.from(document.querySelectorAll('.item-row[data-idx]')).map(r=>r.getBoundingClientRect());
   const [moved] = itens.splice(from,1);
   itens.splice(idx,0,moved);
   renderItensTab();
+  if(window.fxFlipRows){   // 10/11: as linhas deslizam até a nova posição e a movida pisca
+    window.fxFlipRows(rowsBefore, j=> j===idx ? from : (from<idx ? (j>=from&&j<idx ? j+1 : j) : (j>idx&&j<=from ? j-1 : j)));
+    window.fxFlash && window.fxFlash(document.querySelector('.item-row[data-idx="'+idx+'"]'));
+  }
   await autoPersistCurrentProcess();
 }
 function itemDragEnd(ev){
@@ -7119,12 +7124,31 @@ function itemDragEnd(ev){
 async function removeItem(idx){
   const p = window.__editingProcess;
   const it = p.itens[idx];
-  if(!confirm(`Excluir o item ${it?it.pn:''}${it&&it.descricao?' — '+it.descricao:''}? Isso não afeta os demais itens nem outras informações do processo.`)) return;
+  if(!it) return;
+  /* 13: sem confirm() — a linha recolhe e aparece um aviso "Desfazer" (6,5 s) que traz o item de volta animado */
+  const row = document.querySelector('.item-row[data-idx="'+idx+'"]');
+  if(row && window.fxPlay && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
+    row.style.overflow='hidden';
+    const h = row.getBoundingClientRect().height;
+    const an = row.animate([{height:h+'px', opacity:1, marginBottom:'6px', paddingTop:getComputedStyle(row).paddingTop, paddingBottom:getComputedStyle(row).paddingBottom},
+                            {height:'0px', opacity:0, marginBottom:'0px', paddingTop:'0px', paddingBottom:'0px', borderWidth:'0px'}], {duration:280, easing:'cubic-bezier(.4,0,.2,1)', fill:'forwards'});
+    try{ await an.finished; }catch(e){}
+  }
   p.itens.splice(idx,1);
   renderItensTab();
   renderLotesTab(); // a lista de PNs mudou — refaz a checagem de regras de extração
   renderPreAnaliseTab();
   await autoPersistCurrentProcess();
+  if(window.fxToast){
+    window.fxToast('Item '+(it.pn==null?'':it.pn)+' excluído', 'Desfazer', async ()=>{
+      if(window.__editingProcess!==p) return;
+      p.itens.splice(Math.min(idx,p.itens.length),0,it);
+      renderItensTab(); renderLotesTab(); renderPreAnaliseTab();
+      const back = document.querySelector('.item-row[data-idx="'+Math.min(idx,p.itens.length-1)+'"]');
+      if(back){ back.animate([{opacity:0, scale:.92, translate:'0 -10px'},{opacity:1, scale:1, translate:'0 0'}], {duration:420, easing:'cubic-bezier(.34,1.56,.64,1)'}); window.fxFlash && window.fxFlash(back); }
+      await autoPersistCurrentProcess();
+    });
+  }
 }
 function useItemsTotalAsFOB(valor){
   const el = document.getElementById('c-fob');
@@ -18314,10 +18338,10 @@ const CCX = (function(){
     if (d.moeda === 'BRL') return v;
     return v * taxaUsdEf();
   }
-  function estadoCalculo() {
+  function estadoCalculo(lista) {
     return {
       taxaFat: tfEf(), taxaUsd: taxaUsdEf(), moedaFat: 'USD', creditos: S.creditos,
-      despesas: S.despesas.map(function (d) { return { nome: d.nome || 'Despesa', moeda: d.moeda === 'BRL' ? 'BRL' : 'USD', valor: num(d.valor), rateio: d.rateio, aduaneiro: !!d.aduaneiro }; }),
+      despesas: (lista || S.despesas).map(function (d) { return { nome: d.nome || 'Despesa', moeda: d.moeda === 'BRL' ? 'BRL' : 'USD', valor: num(d.valor), rateio: d.rateio, aduaneiro: !!d.aduaneiro }; }),
       itens: S.itens.map(function (i) { return { qtd: num(i.qtd), fob: num(i.fob), peso: num(i.peso), ii: num(i.ii) / 100, ipi: num(i.ipi) / 100, pis: num(i.pis) / 100, cofins: num(i.cofins) / 100, icms: num(i.icms) / 100, iiV: i.iiV == null ? null : num(i.iiV), ipiV: i.ipiV == null ? null : num(i.ipiV), pisV: i.pisV == null ? null : num(i.pisV), cofinsV: i.cofinsV == null ? null : num(i.cofinsV) }; })
     };
   }
@@ -18519,7 +18543,7 @@ function calcular(state) {
     [[1, 2.7], [2, 16.1], [3, 11.4], [4, 42.7], [5, 27], [6, 13.3], [7, 20.1], [8, 25.7], [9, 4], [10, 17], [11, 16.7], [12, 24.7], [13, 14.4]].forEach(function (w) { ws.getColumn(w[0]).width = w[1]; });
     [3, 4, 5, 6].forEach(function (r) { ws.getRow(r).height = 30; });
 
-    xlTexto(ws.getCell('B1'), 'Células em azul podem ser editadas. Itens, quantidades e alíquotas ficam na aba CUSTO IMP; os valores das despesas, na aba DESPESAS.', { i: true, cor: XL.nota, size: 9 });
+    xlTexto(ws.getCell('B1'), 'Células em azul podem ser editadas: as alíquotas dos produtos aqui; itens e quantidades na aba CUSTO IMP; valores das despesas na aba DESPESAS; boleto, frete da NF e retenções na aba DESPESA IMPORTAÇÃO. Tudo recalcula o custo.'.replace(SIM ? /; boleto.*?DESPESA IMPORTAÇÃO\./ : /$^/, '.'), { i: true, cor: XL.nota, size: 9 });
 
     /* ===== cabeçalho ===== */
     faixa(3, 2, 4, 3, '', {});
@@ -18543,7 +18567,7 @@ function calcular(state) {
     // bloco SOMA (J:M)
     var totalNF = T.fob + (function () { var s = 0; ['frete', 'seguro', 'capat', 'acresc', 'sisc'].forEach(function (x) { s += slotVal(x); }); return s; })() + T.ii + T.ipi + T.pis + T.cofins + T.icms;
     var diTot = totalNF - T.fob - (T.ii + T.ipi + T.pis + T.cofins + T.icms);
-    var outTot = 0; c.outrasK.forEach(function (k) { outTot += despesaBRL(S.despesas[k]); });
+    var outTot = 0; c.outrasK.forEach(function (k) { outTot += despesaBRL(NET[k]); });
     faixa(3, 10, 3, 12, 'SOMA', { fill: COR.verm, cor: COR.branco, b: true, size: 14, al: 'center' });
     [['VALOR ORIGEM', 10], ['VALOR NF', 11], ['VALOR NF + DESPESAS', 12]].forEach(function (x) { pc(4, x[1], x[0], { fill: COR.preto, cor: COR.branco, b: true, al: 'center' }); });
     var rowSub = 24 + nOut, rowCT = 25 + nOut;
@@ -18584,10 +18608,10 @@ function calcular(state) {
     /* ===== outras despesas importação ===== */
     banda(23, 2, 6, 'OUTRAS DESPESAS IMPORTAÇÃO', true);
     c.outrasK.forEach(function (k, q) {
-      var r = 24 + q, v = despesaBRL(S.despesas[k]);
+      var r = 24 + q, v = despesaBRL(NET[k]);
       for (var qq = 2; qq <= 6; qq++) ws.getCell(r, qq).border = xlBorda();
       pc(r, 2, S.despesas[k].nome, { f: 'DESPESAS!B' + (c.D_FIRST + k) }); ws.mergeCells(r, 2, r, 6);
-      pc(r, 7, gU(v), { f: fG(r), nf: USD, fill: COR.cin }); pc(r, 8, v, { f: 'DESPESAS!G' + (c.D_FIRST + k), nf: NF.brl });
+      pc(r, 7, gU(v), { f: fG(r), nf: USD, fill: COR.cin }); pc(r, 8, v, { f: 'DESPESAS!H' + (c.D_FIRST + k), nf: NF.brl });
     });
     for (var qs = 2; qs <= 6; qs++) ws.getCell(rowSub, qs).border = xlBorda(); ws.mergeCells(rowSub, 2, rowSub, 6);
     pc(rowSub, 7, gU(outTot), { f: nOut ? 'SUM(G24:G' + (23 + nOut) + ')' : '0', nf: USD, b: true, fill: COR.ama });
@@ -18643,8 +18667,12 @@ function calcular(state) {
       TRIB.forEach(function (t, q) {
         var r = rImp + 1 + q, aliq = t[2] === 'icms' ? (num(it.icms) > 0 ? num(it.icms) / 100 : 'DIFERIMENTO') : num(it[t[2]]) / 100;
         faixa(r, 3, r, 5, t[0], {});
-        var fa = t[2] === 'icms' ? 'IF(' + CI + 'U' + cr + '>0,' + CI + 'U' + cr + ',"DIFERIMENTO")' : CI + t[3] + cr;
-        pc(r, 6, aliq, { f: fa, nf: NF.pct, fill: COR.cin, al: 'center' });
+        /* A alíquota é digitada aqui (azul) e a aba CUSTO IMP lê daqui. Exceção: imposto vindo da Memória de Cálculo
+           (valor fixo): a % fica só informativa, ligada à aba CUSTO IMP. ICMS em 0 mostra DIFERIMENTO. */
+        var fixoMem = t[2] !== 'icms' && (it[t[2] + 'V'] != null && String(it[t[2] + 'V']) !== '');
+        if (fixoMem) pc(r, 6, aliq, { f: CI + t[3] + cr, nf: NF.pct, fill: COR.cin, al: 'center' });
+        else pc(r, 6, t[2] === 'icms' ? (num(it.icms) > 0 ? num(it.icms) / 100 : 0) : num(it[t[2]]) / 100,
+                { nf: t[2] === 'icms' ? '0.00%;-0.00%;"DIFERIMENTO"' : NF.pct, entrada: true, al: 'center', fill: COR.branco });
         pc(r, 7, gU(l[t[2]]), { f: fG(r), nf: USD, fill: COR.cin }); pc(r, 8, l[t[2]], { f: CI + t[1] + cr, nf: NF.brl });
       });
       faixa(rSubI, 3, rSubI, 6, '', {});
@@ -18795,7 +18823,7 @@ function calcular(state) {
       var q = c.outrasK.indexOf(L.k);
       pc(r, 2, num13++, { al: 'center' });
       faixa(r, 3, r, 4, L.nome, { al: 'left', f: P + 'B' + (24 + q) });
-      pc(r, 5, L.E, { f: P + 'H' + (24 + q), nf: NF.brl });
+      pc(r, 5, L.E, { f: 'DESPESAS!G' + (c.D_FIRST + L.k), nf: NF.brl });
       pc(r, 6, L.F, { nf: NF.brl, entrada: true }); pc(r, 7, L.G, { nf: NF.brl, entrada: true }); pc(r, 8, L.H, { nf: NF.brl, entrada: true });
       pc(r, 9, L.I, { f: 'E' + r + '-F' + r + '-G' + r + '-H' + r, nf: NF.brl });
       var fj = L.regra === 'E' ? 'E' + r : (L.regra === 'EGH' ? 'E' + r + '-G' + r + '-H' + r : 'I' + r);
@@ -18863,7 +18891,7 @@ function calcular(state) {
     wb.creator = 'Custo de importação'; wb.created = new Date();
     wb.calcProperties = { fullCalcOnLoad: true };
     var wsP = wb.addWorksheet('CUSTOS PARA IMP', { views: [{ showGridLines: false }], properties: { tabColor: { argb: 'FF002060' } } });
-    var wsE = wb.addWorksheet('DESPESA IMPORTAÇÃO', { views: [{ showGridLines: false }], properties: { tabColor: { argb: 'FFFFC000' } } });
+    var wsE = SIM ? null : wb.addWorksheet('DESPESA IMPORTAÇÃO', { views: [{ showGridLines: false }], properties: { tabColor: { argb: 'FFFFC000' } } });
     var wsC = wb.addWorksheet('CUSTO IMP', { views: [{ showGridLines: false, state: 'frozen', xSplit: 3, ySplit: 6 }], properties: { tabColor: { argb: XL.coral } } });
     var wsD = wb.addWorksheet('DESPESAS', { views: [{ showGridLines: false }], properties: { tabColor: { argb: XL.navy } } });
     var wsR = wb.addWorksheet('RATEIO', { views: [{ showGridLines: false, state: 'frozen', xSplit: 2, ySplit: 8 }], properties: { tabColor: { argb: 'FF00682F' } } });
@@ -18883,28 +18911,35 @@ function calcular(state) {
 
     /* ===== DESPESAS ===== */
     xlTexto(wsD.getCell('B1'), 'DESPESAS DO PROCESSO', { size: 16, b: true });
-    xlTexto(wsD.getCell('B2'), 'Altere os valores em azul. As demais colunas recalculam, e o rateio por item está na aba RATEIO.', { i: true, cor: XL.nota });
-    ['DESPESA', 'MOEDA', 'VALOR', 'RATEAR POR', 'VALOR ADUANEIRO', 'EM R$'].forEach(function (t, q) { xlCab(wsD.getCell(D_HDR, 2 + q), t, q === 5 ? XL.coral : XL.preto); });
+    xlTexto(wsD.getCell('B2'), 'Altere os valores em azul. As demais colunas recalculam, e o rateio por item está na aba RATEIO. CUSTO NO PRODUTO é o que entra no custo: vem da aba DESPESA IMPORTAÇÃO (líquido de retenção, PIS e COFINS) e a diferença de frete é calculada lá.', { i: true, cor: XL.nota });
+    ['DESPESA', 'MOEDA', 'VALOR', 'RATEAR POR', 'VALOR ADUANEIRO', 'EM R$', 'CUSTO NO PRODUTO (R$)'].forEach(function (t, q) { xlCab(wsD.getCell(D_HDR, 2 + q), t, q >= 5 ? XL.coral : XL.preto); });
+    var mapaDI = SIM ? { rowOf: {} } : linhasDI(), PIMP = '\'DESPESA IMPORTAÇÃO\'!';
     wsD.getRow(D_HDR).height = 26;
     var listaMoeda = moeda === 'USD' ? '"USD,BRL"' : '"' + moeda + ',USD,BRL"';
     S.despesas.forEach(function (d, k) {
       var r = D_FIRST + k;
       var cod = d.moeda === 'FAT' ? moeda : d.moeda;
-      var emReais = despesaBRL(d);
+      var ehDif = RX_DIF.test(d.nome || '');
+      var emReais = (ehDif && !SIM) ? despesaBRL(NET[k]) : despesaBRL(d);
       xlCel(wsD.getCell(r, 2), d.nome, { entrada: true, al: 'left' });
       xlCel(wsD.getCell(r, 3), cod, { entrada: true });
-      xlCel(wsD.getCell(r, 4), num(d.valor), { entrada: true, nf: NF.n2 });
+      if (RX_DIF.test(d.nome || '') && !SIM) xlCel(wsD.getCell(r, 4), emReais, { f: PIMP + 'J25', nf: NF.n2 });   // vem da aba DESPESA IMPORTAÇÃO (boleto, frete NF, retenções)
+      else xlCel(wsD.getCell(r, 4), num(d.valor), { entrada: true, nf: NF.n2 });
       xlCel(wsD.getCell(r, 5), NOME_RATEIO[d.rateio] || 'Valor FOB', { entrada: true });
       xlCel(wsD.getCell(r, 6), d.aduaneiro ? 'SIM' : 'NÃO', { entrada: true });
       xlCel(wsD.getCell(r, 7), emReais, { f: 'IF(C' + r + '="BRL",D' + r + ',IF(C' + r + '="USD",D' + r + '*\'CUSTO IMP\'!$F$3,D' + r + '*\'CUSTO IMP\'!$E$3))', nf: NF.brl });
+      var rowDI = mapaDI.rowOf[k];
+      xlCel(wsD.getCell(r, 8), despesaBRL(NET[k]), rowDI !== undefined ? { f: PIMP + 'J' + rowDI, nf: NF.brl, fill: XL.coralClaro } : { f: 'G' + r, nf: NF.brl });
       wsD.getCell(r, 3).dataValidation = { type: 'list', allowBlank: false, formulae: [listaMoeda] };
       wsD.getCell(r, 5).dataValidation = { type: 'list', allowBlank: false, formulae: ['"Peso,Valor FOB,Igual por item,Quantidade"'] };
       wsD.getCell(r, 6).dataValidation = { type: 'list', allowBlank: false, formulae: ['"SIM,NÃO"'] };
     });
-    var totDesp = 0; S.despesas.forEach(function (d) { totDesp += despesaBRL(d); });
+    var totDesp = 0; S.despesas.forEach(function (d, k) { totDesp += (RX_DIF.test(d.nome || '') && !SIM) ? despesaBRL(NET[k]) : despesaBRL(d); });
+    var totNet = 0; NET.forEach(function (d) { totNet += despesaBRL(d); });
     xlTotal(wsD.getCell(D_TOT, 2), 'TOTAL DAS DESPESAS', { al: 'left' });
     [3, 4, 5, 6].forEach(function (q) { xlTotal(wsD.getCell(D_TOT, q), ''); });
     xlTotal(wsD.getCell(D_TOT, 7), totDesp, { f: m ? 'SUM(G' + D_FIRST + ':G' + D_LAST + ')' : '0', nf: NF.brl });
+    xlTotal(wsD.getCell(D_TOT, 8), totNet, { f: m ? 'SUM(H' + D_FIRST + ':H' + D_LAST + ')' : '0', nf: NF.brl });
 
     var s0 = D_TOT + 3;
     xlCab(wsD.getCell(s0, 2), 'RESUMO DO PROCESSO', XL.preto);
@@ -18926,7 +18961,7 @@ function calcular(state) {
     xlCel(wsD.getCell(sFin + 2, 3), T.valorAduaneiro, { f: '\'CUSTO IMP\'!L' + C_TOT, nf: NF.brl });
     xlCel(wsD.getCell(sFin + 3, 2), 'Total de tributos', { al: 'left', fill: XL.branco });
     xlCel(wsD.getCell(sFin + 3, 3), T.ii + T.ipi + T.pis + T.cofins + T.icms, { f: 'SUM(C' + (s0 + 4) + ':C' + (s0 + 8) + ')', nf: NF.brl });
-    [[2, 46], [3, 17], [4, 17], [5, 18], [6, 17], [7, 18]].forEach(function (w) { wsD.getColumn(w[0]).width = w[1]; });
+    [[2, 46], [3, 17], [4, 17], [5, 18], [6, 17], [7, 18], [8, 24]].forEach(function (w) { wsD.getColumn(w[0]).width = w[1]; });
     wsD.getColumn(1).width = 2;
 
     /* ===== RATEIO ===== */
@@ -18946,7 +18981,7 @@ function calcular(state) {
       var nomeRat = NOME_RATEIO[d.rateio] || 'Valor FOB';
       var efetiva = baseTot[nomeRat] > 0 ? nomeRat : 'Valor FOB';
       var h = wsR.getCell(3, col); xlCab(h, d.nome, XL.preto); h.value = { formula: 'DESPESAS!B' + r, result: d.nome };
-      xlCel(wsR.getCell(4, col), despesaBRL(d), { f: 'DESPESAS!G' + r, nf: NF.brl });
+      xlCel(wsR.getCell(4, col), despesaBRL(NET[k]), { f: 'DESPESAS!H' + r, nf: NF.brl });
       xlCel(wsR.getCell(5, col), nomeRat, { f: 'DESPESAS!E' + r });
       xlCel(wsR.getCell(6, col), d.aduaneiro ? 'SIM' : 'NÃO', { f: 'DESPESAS!F' + r });
       xlCel(wsR.getCell(7, col), efetiva, { f: 'IF(INDEX($C$8:$F$8,MATCH(' + L + '$5,$C$3:$F$3,0))>0,' + L + '$5,"Valor FOB")' });
@@ -18997,7 +19032,7 @@ function calcular(state) {
     xlCel(wsC.getCell('H3'), T.fob, { f: 'J' + C_TOT, nf: NF.brl });
     xlCel(wsC.getCell('I3'), T.total, { f: 'AB' + C_TOT, nf: NF.brl, b: true, fill: XL.coralClaro });
     xlCel(wsC.getCell('J3'), T.fob > 0 ? T.total / T.fob : 0, { f: 'IF(H3>0,I3/H3,0)', nf: NF.fator, b: true, fill: XL.coralClaro });
-    xlTexto(wsC.getCell('B4'), 'Células em azul podem ser editadas e o restante recalcula. Processo e câmbio ficam na aba CUSTOS PARA IMP. Frete, seguro e despesas são rateados nas abas DESPESAS e RATEIO.', { i: true, cor: XL.nota });
+    xlTexto(wsC.getCell('B4'), 'Células em azul podem ser editadas e o restante recalcula. Processo, câmbio e alíquotas ficam na aba CUSTOS PARA IMP. Frete, seguro e despesas são rateados nas abas DESPESAS e RATEIO.', { i: true, cor: XL.nota });
 
     var cab = ['PN', 'DESCRIÇÃO', 'NCM', 'PESO UNIT. (KG)', 'QTD', 'FOB UNIT. (' + moeda + ')', 'FOB TOTAL (' + moeda + ')', 'FOB UNIT. (R$)', 'FOB TOTAL (R$)',
                'FRETE, SEGURO E ACRÉSC. (R$)', 'VALOR ADUANEIRO (R$)', 'ALQ. II', 'II (R$)', 'ALQ. IPI', 'IPI (R$)', 'ALQ. PIS', 'PIS (R$)', 'ALQ. COFINS', 'COFINS (R$)', 'ALQ. ICMS', 'ICMS (R$)',
@@ -19020,15 +19055,16 @@ function calcular(state) {
       xlCel(wsC.getCell(r, 12), l.valorAduaneiro, { f: 'J' + r + '+K' + r, nf: NF.brl });
       /* Imposto vindo da Memória de Cálculo: valor fixo (entrada); a % exibida é a alíquota do imposto (cadastro de NCM), só informativa. */
       var fxI = it.iiV != null && String(it.iiV) !== '', fxP = it.ipiV != null && String(it.ipiV) !== '', fxR = it.pisV != null && String(it.pisV) !== '', fxC = it.cofinsV != null && String(it.cofinsV) !== '';
-      xlCel(wsC.getCell(r, 13), fxI ? (num(it.ii) > 0 ? num(it.ii) / 100 : (l.valorAduaneiro > 0 ? l.ii / l.valorAduaneiro : 0)) : num(it.ii) / 100, { entrada: !fxI, nf: NF.pct });
+      var alRef = function (q) { return '\'CUSTOS PARA IMP\'!F' + (26 + outrasK.length + j * 24 + 14 + 1 + q); };   // a alíquota se digita no painel (aba CUSTOS PARA IMP)
+      xlCel(wsC.getCell(r, 13), fxI ? (num(it.ii) > 0 ? num(it.ii) / 100 : (l.valorAduaneiro > 0 ? l.ii / l.valorAduaneiro : 0)) : num(it.ii) / 100, fxI ? { entrada: false, nf: NF.pct } : { f: alRef(0), nf: NF.pct });
       xlCel(wsC.getCell(r, 14), l.ii, fxI ? { entrada: true, nf: NF.brl } : { f: 'L' + r + '*M' + r, nf: NF.brl });
-      xlCel(wsC.getCell(r, 15), fxP ? (num(it.ipi) > 0 ? num(it.ipi) / 100 : (l.valorAduaneiro + l.ii > 0 ? l.ipi / (l.valorAduaneiro + l.ii) : 0)) : num(it.ipi) / 100, { entrada: !fxP, nf: NF.pct });
+      xlCel(wsC.getCell(r, 15), fxP ? (num(it.ipi) > 0 ? num(it.ipi) / 100 : (l.valorAduaneiro + l.ii > 0 ? l.ipi / (l.valorAduaneiro + l.ii) : 0)) : num(it.ipi) / 100, fxP ? { entrada: false, nf: NF.pct } : { f: alRef(1), nf: NF.pct });
       xlCel(wsC.getCell(r, 16), l.ipi, fxP ? { entrada: true, nf: NF.brl } : { f: '(L' + r + '+N' + r + ')*O' + r, nf: NF.brl });
-      xlCel(wsC.getCell(r, 17), fxR ? (num(it.pis) > 0 ? num(it.pis) / 100 : (l.valorAduaneiro > 0 ? l.pis / l.valorAduaneiro : 0)) : num(it.pis) / 100, { entrada: !fxR, nf: NF.pct });
+      xlCel(wsC.getCell(r, 17), fxR ? (num(it.pis) > 0 ? num(it.pis) / 100 : (l.valorAduaneiro > 0 ? l.pis / l.valorAduaneiro : 0)) : num(it.pis) / 100, fxR ? { entrada: false, nf: NF.pct } : { f: alRef(2), nf: NF.pct });
       xlCel(wsC.getCell(r, 18), l.pis, fxR ? { entrada: true, nf: NF.brl } : { f: 'L' + r + '*Q' + r, nf: NF.brl });
-      xlCel(wsC.getCell(r, 19), fxC ? (num(it.cofins) > 0 ? num(it.cofins) / 100 : (l.valorAduaneiro > 0 ? l.cofins / l.valorAduaneiro : 0)) : num(it.cofins) / 100, { entrada: !fxC, nf: NF.pct });
+      xlCel(wsC.getCell(r, 19), fxC ? (num(it.cofins) > 0 ? num(it.cofins) / 100 : (l.valorAduaneiro > 0 ? l.cofins / l.valorAduaneiro : 0)) : num(it.cofins) / 100, fxC ? { entrada: false, nf: NF.pct } : { f: alRef(3), nf: NF.pct });
       xlCel(wsC.getCell(r, 20), l.cofins, fxC ? { entrada: true, nf: NF.brl } : { f: 'L' + r + '*S' + r, nf: NF.brl });
-      xlCel(wsC.getCell(r, 21), num(it.icms) / 100, { entrada: true, nf: NF.pct });
+      xlCel(wsC.getCell(r, 21), num(it.icms) / 100, { f: alRef(4), nf: NF.pct });
       xlCel(wsC.getCell(r, 22), l.icms, { f: 'IF(AND(U' + r + '>0,U' + r + '<1),(L' + r + '+N' + r + '+P' + r + '+R' + r + '+T' + r + '+W' + r + ')/(1-U' + r + ')*U' + r + ',0)', nf: NF.brl });
       xlCel(wsC.getCell(r, 23), l.outras, { f: 'RATEIO!' + cLoc + rr, nf: NF.brl });
       xlCel(wsC.getCell(r, 24), tt > 0 ? l.fob / tt : 0, { f: 'IF(AB' + r + '>0,J' + r + '/AB' + r + ',0)', nf: NF.pct });
@@ -19070,8 +19106,8 @@ function calcular(state) {
 
     montaPainel(wb, wsP, { linhas: linhas, n: n, m: m, T: T, tf: tf, tu: tu, moeda: moeda, slotK: slotK, outrasK: outrasK,
                           C_FIRST: C_FIRST, C_TOT: C_TOT, R_FIRST: R_FIRST, D_FIRST: D_FIRST, cAdu: cAdu, cLoc: cLoc });
-    montaDespesa(wb, wsE, { T: T, tf: tf, tu: tu, slotK: slotK, outrasK: outrasK, C_TOT: C_TOT });
-    if (SIM) aplicaTagSimulacao(wb, [wsP, wsE, wsC, wsD, wsR, wsN]);
+    if (!SIM) montaDespesa(wb, wsE, { T: T, tf: tf, tu: tu, slotK: slotK, outrasK: outrasK, C_TOT: C_TOT, D_FIRST: D_FIRST });
+    if (SIM) aplicaTagSimulacao(wb, [wsP, wsC, wsD, wsR, wsN].concat(wsE ? [wsE] : []));
     var buf = await wb.xlsx.writeBuffer();
     return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
@@ -19097,7 +19133,32 @@ function calcular(state) {
   }
   function fobFatTotal(linhas) { var s = 0; linhas.forEach(function (x) { s += x.l.qtd * num(x.it.fob); }); return s; }
   function calcula(state) { S = state; R = calcular(estadoCalculo()); return R; }
-  async function gerar(state, opts) { S = state; S.moedaFat = 'USD'; SIM = !!(opts && opts.simulacao); R = calcular(estadoCalculo()); try{ return await montaExcel(); } finally { SIM = false; } }
+  /* Custo que entra no PRODUTO por despesa (aba DESPESAS, coluna CUSTO NO PRODUTO): é o "VALOR DESP. IMPORT" da aba
+     DESPESA IMPORTAÇÃO (já líquido de retenção/PIS/COFINS) e a diferença de frete calculada lá. Sem retenções informadas,
+     é o mesmo valor da despesa. Assim, qualquer ajuste na aba DESPESA IMPORTAÇÃO chega ao custo do produto. */
+  function linhasDI() {
+    var DI = despImportCalc(), rowOf = {}, rr = 26;
+    DI.linhas.forEach(function (L) { if (Math.abs(L.E) > 0) rowOf[L.k] = rr++; });
+    return { DI: DI, rowOf: rowOf };
+  }
+  function listaLiquida() {
+    if (SIM) return S.despesas.slice();   // simulação não tem a aba DESPESA IMPORTAÇÃO: custo = despesas como digitadas
+    var x = linhasDI(), por = {};
+    x.DI.linhas.forEach(function (L) { if (x.rowOf[L.k] !== undefined) por[L.k] = L.J; });
+    return S.despesas.map(function (d, k) {
+      if (RX_DIF.test(d.nome || '')) return Object.assign({}, d, { moeda: 'BRL', valor: x.DI.dif });
+      if (por[k] !== undefined) return Object.assign({}, d, { moeda: 'BRL', valor: por[k] });
+      return d;
+    });
+  }
+  var NET = null;
+  async function gerar(state, opts) {
+    S = state; S.moedaFat = 'USD'; SIM = !!(opts && opts.simulacao);
+    R = calcular(estadoCalculo());            // 1ª passada: impostos (a lista líquida depende só da DI)
+    NET = listaLiquida();
+    R = calcular(estadoCalculo(NET));         // custo do produto com as despesas líquidas
+    try { return await montaExcel(); } finally { SIM = false; NET = null; }
+  }
   function despImport(state) { S = state; S.moedaFat = 'USD'; R = calcular(estadoCalculo()); return despImportCalc(); }
   return { calcula: calcula, gerar: gerar, num: num, despImport: despImport };
 })();
@@ -21467,6 +21528,314 @@ document.addEventListener('keydown', e=>{
 
 applyStoredTheme();
 /* App inicia via tela de login — ver auth.onAuthStateChanged acima */
+</script>
+<style id="fx-css">
+/* ===== FX: camada de animações (13 interações) — tudo respeita prefers-reduced-motion ===== */
+.tabs{position:relative;}
+.fx-ind{position:absolute; bottom:-1px; left:0; height:2px; width:0; border-radius:2px; background:var(--ink-red-fg); pointer-events:none; will-change:left,width;}
+.fx-ind.fx-pill{bottom:auto; background:rgba(10,132,255,.11); border-radius:8px; z-index:0;}
+.modal-process .tabs .tab-btn{position:relative; z-index:1;}
+.modal-process .tabs.fx-tabs .tab-btn.active{background:transparent;}
+body.dark-mode .fx-ind.fx-pill{background:rgba(120,180,255,.18);}
+.tabs.fx-tabs:not(.fx-noind) .tab-btn.active{border-bottom-color:transparent;}
+.fx-spot{position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity .28s ease; border-radius:inherit; z-index:1;
+  background:radial-gradient(240px circle at var(--mx,50%) var(--my,50%), rgba(10,132,255,.13), transparent 70%);}
+*:hover>.fx-spot{opacity:1;}
+body.dark-mode .fx-spot{background:radial-gradient(240px circle at var(--mx,50%) var(--my,50%), rgba(140,190,255,.16), transparent 70%);}
+.fx-xbtn{display:inline-flex; align-items:center;}
+.fx-xlabel{display:inline-block; max-width:0; opacity:0; overflow:hidden; white-space:nowrap; margin-left:0; font-size:12px; font-weight:600;
+  transition:max-width .32s cubic-bezier(.2,.8,.2,1), opacity .22s ease, margin-left .32s cubic-bezier(.2,.8,.2,1);}
+.fx-xbtn:hover .fx-xlabel,.fx-xbtn:focus-visible .fx-xlabel{max-width:150px; opacity:1; margin-left:7px;}
+.item-row{transition:translate .22s cubic-bezier(.2,.8,.2,1), scale .2s ease, opacity .2s ease, box-shadow .2s ease;}
+.item-row.item-row-dragging{opacity:.5; scale:.985; box-shadow:0 8px 22px rgba(0,0,0,.18);}
+.item-row.item-row-drop-target{translate:0 8px; border-top:1px solid var(--border); box-shadow:0 -3px 0 0 var(--ink-blue-fg);}
+.fx-toast{position:fixed; left:50%; bottom:26px; translate:-50% 0; z-index:100000; display:flex; align-items:center; gap:14px; overflow:hidden;
+  background:var(--navy,#17263a); color:#fff; padding:11px 14px 13px 16px; border-radius:12px; font-size:13px; font-family:var(--font-text);
+  box-shadow:0 12px 34px rgba(0,0,0,.28); max-width:92vw;}
+.fx-toast button{background:rgba(255,255,255,.16); color:#fff; border:0; border-radius:8px; padding:5px 12px; font-weight:700; font-size:12.5px; cursor:pointer;}
+.fx-toast button:hover{background:rgba(255,255,255,.26);}
+.fx-toast .fx-bar{position:absolute; left:0; bottom:0; height:3px; width:100%; background:rgba(255,255,255,.7); transform-origin:left center;}
+@media (prefers-reduced-motion: reduce){ .fx-xlabel,.item-row{transition:none !important;} .fx-spot{display:none;} }
+</style>
+<script id="fx-js">
+/* ===== FX: camada de animações =====
+   01 clique (press)  02 indicador de abas  03 contador numérico  04 card que expande no modal
+   05 botões magnéticos  06 spotlight do mouse  07 ícone que "morfa"  08 botão que expande no hover
+   09 direção do slide entre abas  10 ordenação animada (FLIP)  11 arrastar/soltar  12 animações interrompíveis
+   13 desfazer animado. Aditivo: não altera dados nem lógica; se algo falhar, o app segue normal. */
+(function(){
+  'use strict';
+  const REDUCED = ()=>!!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const EASE = 'cubic-bezier(.2,.8,.2,1)', SPRING = 'cubic-bezier(.34,1.56,.64,1)';
+  const FINE = window.matchMedia && window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+
+  /* 12 — INTERRUPTÍVEL: toda animação parte do valor ATUAL (lido do estilo computado) e cancela a anterior
+     da mesma propriedade, então reverter no meio do caminho nunca "pula". */
+  const RUN = new WeakMap();
+  function play(el, prop, to, dur, easing, opts){
+    if(!el || REDUCED()) return null;
+    const reg = RUN.get(el) || {}; RUN.set(el, reg);
+    const cur = getComputedStyle(el)[prop];
+    if(reg[prop]) { try{ reg[prop].cancel(); }catch(e){} }
+    const from = (opts && 'from' in opts) ? opts.from : cur;
+    const a = el.animate([{[prop]:from},{[prop]:to}], {duration:dur, easing:easing||EASE, fill:'forwards'});
+    reg[prop] = a;
+    a.onfinish = ()=>{ if(reg[prop]===a){ if(!(opts && opts.keep)){ try{ a.cancel(); }catch(e){} } reg[prop]=null; } };
+    return a;
+  }
+  window.fxPlay = play;
+
+  /* 01 — BOTÃO: afunda ao apertar, volta com overshoot ao soltar (propriedade `scale`, não briga com transform) */
+  const PRESSABLE = 'button, .btn, [role="button"], .nav-pill, .mpill, .tab-btn, .kpi-card, .process-card';
+  let pressed = null;
+  document.addEventListener('pointerdown', e=>{
+    const el = e.target.closest && e.target.closest(PRESSABLE);
+    if(!el || el.disabled || el.matches('.kpi-card,.process-card') && e.target.closest('button,a,input,select')) return;
+    pressed = el; play(el,'scale', el.matches('.kpi-card,.process-card') ? '0.985' : '0.95', 110, 'ease-out', {keep:true});
+  }, true);
+  const release = ()=>{ if(pressed){ const el=pressed; pressed=null; play(el,'scale','1', 420, SPRING); } };
+  ['pointerup','pointercancel','dragstart'].forEach(t=>document.addEventListener(t, release, true));
+  document.addEventListener('pointerleave', release, true);
+
+  /* 05 — MAGNÉTICO: botões primários (e [data-magnetic]) puxam levemente em direção ao cursor */
+  const MAG = '.btn-primary, [data-magnetic]';
+  let magEl = null;
+  if(FINE) document.addEventListener('pointermove', e=>{
+    if(REDUCED()) return;
+    const el = e.target.closest && e.target.closest(MAG);
+    if(magEl && magEl!==el){ play(magEl,'translate','0px 0px', 450, SPRING); magEl=null; }
+    if(!el || el.disabled) return;
+    const r = el.getBoundingClientRect();
+    const dx = (e.clientX-(r.left+r.width/2))/r.width, dy = (e.clientY-(r.top+r.height/2))/r.height;
+    magEl = el; play(el,'translate', (dx*8).toFixed(2)+'px '+(dy*6).toFixed(2)+'px', 160, 'ease-out', {keep:true});
+  }, {passive:true});
+
+  /* 06 — SPOTLIGHT: brilho radial que segue o mouse nos cards */
+  const SPOT = '.kpi-card, .process-card, .transit-card, .supplier-card';
+  if(FINE) document.addEventListener('pointermove', e=>{
+    const host = e.target.closest && e.target.closest(SPOT);
+    if(!host) return;
+    let s = host.querySelector(':scope > .fx-spot');
+    if(!s){
+      if(getComputedStyle(host).position==='static') host.style.position='relative';
+      s = document.createElement('i'); s.className='fx-spot'; host.appendChild(s);
+    }
+    const r = host.getBoundingClientRect();
+    s.style.setProperty('--mx', (e.clientX-r.left)+'px'); s.style.setProperty('--my', (e.clientY-r.top)+'px');
+  }, {passive:true});
+
+  /* 02 — INDICADOR DE ABAS: linha que desliza entre as abas (lembra a posição anterior entre re-renderizações) */
+  const lastInd = new Map();
+  const tabKey = c => Array.from(c.querySelectorAll('.tab-btn')).map(b=>b.textContent.trim()).join('|');
+  function syncTabs(c, animate){
+    const act = c.querySelector('.tab-btn.active');
+    if(!act){ return; }
+    c.classList.add('fx-tabs');
+    let ind = c.querySelector(':scope > .fx-ind');
+    const created = !ind;
+    if(!ind){ ind = document.createElement('i'); ind.className='fx-ind'; c.appendChild(ind); }
+    const cr = c.getBoundingClientRect(), ar = act.getBoundingClientRect();
+    const left = ar.left-cr.left+c.scrollLeft, w = ar.width;
+    if(c.closest('.modal-process')){ ind.classList.add('fx-pill'); ind.style.top=(ar.top-cr.top)+'px'; ind.style.height=ar.height+'px'; }
+    const key = tabKey(c), prev = lastInd.get(key);
+    lastInd.set(key, {left, w});
+    if(created && prev && animate!==false && !REDUCED()){
+      ind.style.left=left+'px'; ind.style.width=w+'px';
+      ind.animate([{left:prev.left+'px', width:prev.w+'px'},{left:left+'px', width:w+'px'}], {duration:380, easing:SPRING});
+    } else if(!created && !REDUCED() && animate!==false){
+      const l0 = parseFloat(ind.style.left)||0, w0 = parseFloat(ind.style.width)||0;
+      const cl = parseFloat(getComputedStyle(ind).left)||l0, cw = parseFloat(getComputedStyle(ind).width)||w0;
+      if(Math.abs(cl-left)>.5 || Math.abs(cw-w)>.5){
+        const a = RUN.get(ind); if(a && a.i) a.i.cancel();
+        const an = ind.animate([{left:cl+'px', width:cw+'px'},{left:left+'px', width:w+'px'}], {duration:380, easing:SPRING});
+        RUN.set(ind, {i:an});
+      }
+      ind.style.left=left+'px'; ind.style.width=w+'px';
+    } else { ind.style.left=left+'px'; ind.style.width=w+'px'; }
+  }
+
+  /* 09 — SLIDE: o conteúdo da aba entra pelo lado de onde a aba nova está (direita→ vem da direita) */
+  let pend = null;
+  document.addEventListener('click', e=>{
+    const b = e.target.closest && e.target.closest('.tab-btn');
+    if(!b || !b.parentElement) return;
+    const tabs = Array.from(b.parentElement.querySelectorAll('.tab-btn'));
+    const cur = tabs.findIndex(x=>x.classList.contains('active')), nxt = tabs.indexOf(b);
+    if(cur<0 || nxt===cur) return;
+    pend = {dir: nxt>cur?1:-1, key: tabKey(b.parentElement)};
+    setTimeout(()=>{
+      if(!pend) return; const d=pend; pend=null;
+      let target = document.querySelector('.tab-pane.active');
+      if(!target || !target.closest('.modal')){
+        const c = Array.from(document.querySelectorAll('.tabs')).find(t=>tabKey(t)===d.key);
+        target = c && c.nextElementSibling;
+      }
+      if(target) slide(target, d.dir);
+    }, 40);
+  }, true);
+  function slide(el, dir){
+    if(REDUCED()) return;
+    el.animate([{translate:(dir*34)+'px 0', opacity:0},{translate:'0 0', opacity:1}], {duration:360, easing:EASE});
+  }
+
+  /* 03 — CONTADOR: números dos KPIs contam até o valor novo (retomam do valor mostrado se interrompidos) */
+  const lastNum = new Map(), counting = new WeakMap();
+  const NUMRE = /^(\D*?)(-?\d[\d.]*(?:,\d+)?)(\D*)$/;
+  const parseBR = s => parseFloat(s.replace(/\./g,'').replace(',','.'));
+  function counterKey(el){
+    const card = el.closest('.kpi-card');
+    const lab = card && card.querySelector('.kpi-label');
+    return (lab ? lab.textContent.trim() : (el.dataset.count||'')) || null;
+  }
+  function count(el){
+    if(REDUCED()) return;
+    const old = counting.get(el);
+    if(old && old.busy){ if(el.textContent===old.last) return; old.stop = true; }   // valor novo no meio da contagem: recomeça do que está na tela
+    const txt = el.textContent.trim(), m = NUMRE.exec(txt);
+    const key = counterKey(el); if(!m || !key) return;
+    const to = parseBR(m[2]); if(!isFinite(to)) return;
+    const dec = m[2].includes(',') ? m[2].length-m[2].lastIndexOf(',')-1 : 0;
+    const prev = (old && old.busy) ? old.cur : (lastNum.has(key) ? lastNum.get(key) : 0);
+    lastNum.set(key, to);
+    if(prev===to) return;
+    const fmt = new Intl.NumberFormat('pt-BR',{minimumFractionDigits:dec, maximumFractionDigits:dec});
+    const t0 = performance.now(), dur = Math.min(1100, 750+Math.abs(to-prev)*0.5);
+    const st = {busy:true, cur:prev, last:''}; counting.set(el, st);
+    const step = t=>{
+      if(st.stop) return;
+      const k = Math.min(1,(t-t0)/dur), e = 1-Math.pow(1-k,3), v = prev+(to-prev)*e;
+      st.cur = k<1 ? v : to;
+      st.last = m[1]+fmt.format(st.cur)+m[3];
+      el.textContent = st.last;
+      if(k<1 && el.isConnected) requestAnimationFrame(step); else st.busy=false;
+    };
+    requestAnimationFrame(step);
+  }
+
+  /* 04 — CARD QUE EXPANDE: o modal do processo nasce do card clicado */
+  let from = null;
+  document.addEventListener('click', e=>{
+    const c = e.target.closest && e.target.closest('.process-card, .product-row, .supplier-card, .transit-card');
+    if(c && !e.target.closest('button,a,input,select')){ const r=c.getBoundingClientRect(); from={x:r.left+r.width/2, y:r.top+r.height/2, w:r.width, h:r.height, t:Date.now()}; }
+  }, true);
+  function openFrom(overlay){
+    if(REDUCED()) return;
+    const m = overlay.querySelector('.modal'); if(!m) return;
+    overlay.animate([{opacity:0},{opacity:1}], {duration:240, easing:'ease-out'});
+    const r = m.getBoundingClientRect();
+    if(from && Date.now()-from.t<1500){
+      const s = Math.max(.18, Math.min(.8, Math.max(from.w/r.width, from.h/r.height)));
+      m.animate([{transform:`translate(${from.x-(r.left+r.width/2)}px,${from.y-(r.top+r.height/2)}px) scale(${s})`, opacity:0},
+                 {transform:'none', opacity:1}], {duration:460, easing:EASE});
+    } else m.animate([{transform:'translateY(14px) scale(.97)', opacity:0},{transform:'none', opacity:1}], {duration:300, easing:EASE});
+    from = null;
+  }
+
+  /* 08 — BOTÃO QUE EXPANDE: botões só com ícone (barra de filtros / topo) revelam o rótulo no hover */
+  function expandable(b){
+    if(b.dataset.fxx || !b.title || b.textContent.trim() || !b.querySelector('svg')) return;
+    b.dataset.fxx='1'; b.classList.add('fx-xbtn');
+    const s=document.createElement('span'); s.className='fx-xlabel'; s.textContent=b.title; b.appendChild(s);
+  }
+
+  /* 07 — ÍCONE QUE MORFA: troca de svg no mesmo botão gira/escala o novo ícone */
+  function morph(btn){
+    const svg = btn.querySelector('svg'); if(!svg || REDUCED()) return;
+    svg.animate([{transform:'rotate(-90deg) scale(.4)', opacity:0},{transform:'none', opacity:1}], {duration:380, easing:SPRING});
+  }
+
+  /* 10 — ORDENAÇÃO ANIMADA (FLIP): cards/linhas com identidade mudam de lugar deslizando */
+  const KEYED = '.process-card[onclick], .product-row[onclick], [data-fx-key]';
+  const keyOf = el => el.dataset.fxKey || ((/'([^']+)'/.exec(el.getAttribute('onclick')||'')||[])[1]) || null;
+  let snap = new Map();
+  function collect(){
+    const m = new Map();
+    document.querySelectorAll(KEYED).forEach(el=>{ const k=keyOf(el); if(!k) return; const r=el.getBoundingClientRect(); if(r.width) m.set(k,{x:r.left,y:r.top}); });
+    return m;
+  }
+  function flip(){
+    const now = collect();
+    if(snap.size && !REDUCED()){
+      document.querySelectorAll(KEYED).forEach(el=>{
+        const k=keyOf(el), o=snap.get(k), n=now.get(k); if(!o||!n) return;
+        const dx=o.x-n.x, dy=o.y-n.y;
+        if(Math.abs(dx)+Math.abs(dy)>3 && Math.abs(dy)<2400) el.animate([{translate:dx+'px '+dy+'px'},{translate:'0 0'}], {duration:480, easing:EASE});
+      });
+    }
+    snap = now;
+  }
+  window.fxFlipRows = function(rowsBefore, newToOld){   /* usado pelo arrastar/soltar dos itens */
+    if(REDUCED()) return;
+    document.querySelectorAll('.item-row[data-idx]').forEach(row=>{
+      const j = +row.dataset.idx, o = rowsBefore[newToOld(j)]; if(!o) return;
+      const n = row.getBoundingClientRect(), dy = o.top-n.top;
+      if(Math.abs(dy)>1) row.animate([{translate:'0 '+dy+'px', zIndex:2},{translate:'0 0', zIndex:2}], {duration:420, easing:SPRING});
+    });
+  };
+  window.fxFlash = function(el){ if(el && !REDUCED()) el.animate([{backgroundColor:'rgba(10,132,255,.22)'},{backgroundColor:'rgba(10,132,255,0)'}], {duration:900, easing:'ease-out'}); };
+
+  /* 13 — DESFAZER ANIMADO: toast com barra de tempo; ação reverte e anima a volta */
+  let toast = null;
+  window.fxDismissToast = function(){ if(toast){ const t=toast; toast=null; t.out(); } };
+  window.fxToast = function(msg, label, onAction, ms){
+    window.fxDismissToast();
+    ms = ms || 6500;
+    const el = document.createElement('div'); el.className='fx-toast'; el.setAttribute('role','status');
+    el.innerHTML = '<span></span><button type="button"></button><i class="fx-bar"></i>';
+    el.children[0].textContent = msg; el.children[1].textContent = label;
+    document.body.appendChild(el);
+    const bar = el.querySelector('.fx-bar');
+    const reduced = REDUCED();
+    if(!reduced){
+      el.animate([{translate:'-50% 40px', opacity:0, scale:.92},{translate:'-50% 0', opacity:1, scale:1}], {duration:420, easing:SPRING});
+      bar.animate([{transform:'scaleX(1)'},{transform:'scaleX(0)'}], {duration:ms, easing:'linear', fill:'forwards'});
+    }
+    let done = false;
+    const t = {el, out(){
+      if(done) return; done = true; clearTimeout(timer);
+      if(reduced){ el.remove(); return; }
+      /* interrompível: sai a partir do ponto em que a entrada estava */
+      const cs = getComputedStyle(el);
+      el.getAnimations().forEach(a=>a.cancel());
+      el.animate([{translate:'-50% 0', opacity:+cs.opacity||1},{translate:'-50% 24px', opacity:0, scale:.94}], {duration:240, easing:'ease-in', fill:'forwards'}).onfinish = ()=>el.remove();
+    }};
+    const timer = setTimeout(()=>{ if(toast===t) toast=null; t.out(); }, ms);
+    el.children[1].addEventListener('click', ()=>{ if(toast===t) toast=null; t.out(); try{ onAction && onAction(); }catch(e){ console.error(e); } });
+    toast = t; return t;
+  };
+
+  /* ---- observador único: reage a DOM novo sem tocar na lógica do app ---- */
+  let queued = false;
+  function scan(root){
+    if(!root.querySelectorAll) return;
+    const q = (sel, fn)=>{ if(root.matches && root.matches(sel)) fn(root); root.querySelectorAll(sel).forEach(fn); };
+    q('.tabs', c=>syncTabs(c));
+    q('.kpi-value, [data-count]', count);
+    q('.filter-bar button[title], .global-topbar button[title]', expandable);
+  }
+  const mo = new MutationObserver(muts=>{
+    for(const m of muts){
+      for(const n of m.addedNodes){
+        if(n.nodeType!==1) continue;
+        if(n.classList.contains('fx-spot')||n.classList.contains('fx-ind')||n.classList.contains('fx-toast')||n.classList.contains('fx-xlabel')) continue;
+        if(n.id==='modal-overlay' || n.classList.contains('modal-overlay')){ requestAnimationFrame(()=>openFrom(n)); }
+        scan(n);
+        if(m.target.tagName==='BUTTON' && n.tagName==='svg' && m.removedNodes.length && !m.target.classList.contains('fx-xbtn')) morph(m.target);
+      }
+      for(const n of m.removedNodes){ if(n.nodeType===1 && n.id==='modal-overlay') window.fxDismissToast(); }
+      if(m.type==='characterData' || m.type==='childList' && m.target.matches && m.target.matches('.kpi-value,[data-count]')) { const t=m.target.nodeType===1?m.target:m.target.parentElement; if(t && t.matches && t.matches('.kpi-value,[data-count]')) count(t); }
+      if(m.type==='attributes' && m.target.classList.contains('tab-btn')){ const c=m.target.parentElement; if(c && c.classList.contains('tabs')) syncTabs(c); }
+    }
+    if(!queued){ queued = true; requestAnimationFrame(()=>{ queued=false; flip(); }); }
+  });
+  function start(){
+    mo.observe(document.body, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['class']});
+    scan(document.body); snap = collect();
+    window.addEventListener('resize', ()=>{ document.querySelectorAll('.tabs').forEach(c=>syncTabs(c,false)); snap = collect(); });
+    window.addEventListener('scroll', ()=>{ snap = collect(); }, {passive:true, capture:true});
+  }
+  if(document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
 </script>
 </body>
 </html>
