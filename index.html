@@ -6658,6 +6658,21 @@ function openProcessViewModal(id, event){
             const dev = containerReturnDate(p);
             return dev ? viewFieldHtml('Data Limite para Devolução', fmtDate(dev.date), svgCalendarIcon()) : '';
           })()}
+          ${(()=>{
+            /* Vencimento do 1º período de armazenagem na Tora (Zona Secundária): chegada no recinto + 10 dias */
+            const venc = prazoPrimeiroPeriodoZonaSecundaria(p);
+            if(!venc) return '';
+            const dias = daysBetween(todayStr(), venc);
+            const recebido = !!((p.checklist||{})['fase7']||[])[2];
+            let nota = '', cor = '';
+            if(recebido){ nota = 'Recebimento em estoque já marcado.'; cor = '#16a34a'; }
+            else if(dias<0){ nota = `Venceu há ${Math.abs(dias)} dia(s).`; cor = '#dc2626'; }
+            else if(dias===0){ nota = 'Vence hoje.'; cor = '#dc2626'; }
+            else if(dias<=3){ nota = `Faltam ${dias} dia(s).`; cor = '#dc2626'; }
+            else nota = `Faltam ${dias} dia(s).`;
+            const valor = `<span style="${cor?'color:'+cor+'; font-weight:700;':''}">${fmtDate(venc)}</span><div style="font-size:10.5px; font-weight:400; ${cor?'color:'+cor+';':'color:var(--muted);'} margin-top:2px;">${nota}</div>`;
+            return viewFieldHtml('Vencimento da Armazenagem (Tora)', valor, svgCalendarIcon());
+          })()}
           `}
           ${viewFieldHtml('Número do BL', extra.numeroBL, svgDocumentIcon())}
           ${viewFieldHtml('Controle de Temperatura', p.temperaturaControlada ? (p.temperaturaValor==='outro'?p.temperaturaOutro:p.temperaturaValor+'°C') : 'Não', svgThermometerIcon())}
@@ -7126,14 +7141,6 @@ async function removeItem(idx){
   const it = p.itens[idx];
   if(!it) return;
   /* 13: sem confirm() — a linha recolhe e aparece um aviso "Desfazer" (6,5 s) que traz o item de volta animado */
-  const row = document.querySelector('.item-row[data-idx="'+idx+'"]');
-  if(row && window.fxPlay && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
-    row.style.overflow='hidden';
-    const h = row.getBoundingClientRect().height;
-    const an = row.animate([{height:h+'px', opacity:1, marginBottom:'6px', paddingTop:getComputedStyle(row).paddingTop, paddingBottom:getComputedStyle(row).paddingBottom},
-                            {height:'0px', opacity:0, marginBottom:'0px', paddingTop:'0px', paddingBottom:'0px', borderWidth:'0px'}], {duration:280, easing:'cubic-bezier(.4,0,.2,1)', fill:'forwards'});
-    try{ await an.finished; }catch(e){}
-  }
   p.itens.splice(idx,1);
   renderItensTab();
   renderLotesTab(); // a lista de PNs mudou — refaz a checagem de regras de extração
@@ -9463,16 +9470,35 @@ function generateEmailNotaFiscalText(p){
     <tbody>${linhasHtml}</tbody>
   </table>`;
 
+  /* Mini tabela dos impostos da carga (R$): soma da Memória de Cálculo, arredondada a 2 casas por item,
+     igual ao que entra no Custo de Importação. Só mostra ICMS se houver valor (RET-MG zera na entrada). */
+  const impostos = (()=>{
+    let rows = []; try{ rows = getDuimpMemoriaRows(p); }catch(e){}
+    const soma = k => rows.reduce((t,r)=>t+Math.round((parseFloat(r[k])||0)*100)/100,0);
+    const l = [['II',soma('valorII')],['IPI',soma('valorIPI')],['PIS',soma('valorPIS')],['COFINS',soma('valorCOFINS')]];
+    if(soma('valorICMS')>0) l.push(['ICMS',soma('valorICMS')]);
+    const total = l.reduce((t,x)=>t+x[1],0);
+    return { l, total, vazio: total<=0 };
+  })();
+  const brl = v => 'R$ '+fmtNumberBR(Math.round(v*100)/100);
+  const impostosTabelaHtml = `<table style="border-collapse:collapse; width:300px; margin:0 0 16px 0;">
+    <thead><tr><th style="${thStyle}">IMPOSTO</th><th style="${thStyle} text-align:right;">VALOR (R$)</th></tr></thead>
+    <tbody>${impostos.vazio ? `<tr><td colspan="2" style="${tdStyle}">[Impostos ainda não preenchidos na Memória de Cálculo]</td></tr>`
+      : impostos.l.map(x=>`<tr><td style="${tdStyle}">${x[0]}</td><td style="${tdStyleRight}">${brl(x[1])}</td></tr>`).join('') + `<tr><td style="${tdStyle} font-weight:700;">TOTAL</td><td style="${tdStyleRight} font-weight:700;">${brl(impostos.total)}</td></tr>`}</tbody>
+  </table>`;
+  const impostosTexto = impostos.vazio ? '' : '\nIMPOSTO\tVALOR (R$)\n' + impostos.l.map(x=>x[0]+'\t'+brl(x[1])).join('\n') + '\nTOTAL\t'+brl(impostos.total)+'\n';
+
   const pStyle = 'margin:0 0 16px 0;';
   const bodyHtml = `<p style="${pStyle}"><b>${greetingByHour()}</b></p>
 <p style="${pStyle}">${introHtml}</p>
 ${tabelaHtml}
-<p style="margin:0;"><b>DUIMP:</b> ${esc(numeroDUIMP)}<br><b>Chave de Acesso:</b> ${esc(chaveDUIMP)}</p>`;
+<p style="margin:0 0 16px 0;"><b>DUIMP:</b> ${esc(numeroDUIMP)}<br><b>Chave de Acesso:</b> ${esc(chaveDUIMP)}</p>
+${impostosTabelaHtml}`;
 
   const linhasTexto = itens.length
     ? itens.map(it=> `${it.pn}\t${it.descricao||''}\t${it.quantidade}`).join('\n')
     : '[Nenhum item cadastrado no processo — adicione na aba Itens]';
-  const bodyText = `${greetingByHour()}\n\nSegue a NF ${numeroNF}, referente à nacionalização da importação ${produtoNome?('dos '+produtoUpper):'[dos/das PRODUTO]'} ${fornecedorNome} recebida no estoque do [LOCAL DO ESTOQUE] em ${dataRecebimento}.\n\nPN\tITEM\tQTD\n${linhasTexto}\n\nDUIMP: ${numeroDUIMP}\nChave de Acesso: ${chaveDUIMP}\n`;
+  const bodyText = `${greetingByHour()}\n\nSegue a NF ${numeroNF}, referente à nacionalização da importação ${produtoNome?('dos '+produtoUpper):'[dos/das PRODUTO]'} ${fornecedorNome} recebida no estoque do [LOCAL DO ESTOQUE] em ${dataRecebimento}.\n\nPN\tITEM\tQTD\n${linhasTexto}\n\nDUIMP: ${numeroDUIMP}\nChave de Acesso: ${chaveDUIMP}\n${impostosTexto}`;
 
   return { subject, bodyHtml, bodyText };
 }
@@ -19228,14 +19254,15 @@ function ccxPreencherDespesas(p, ci){
   const fmt = v => v>0 ? fmtNumberBR(v) : '';
   const fmt6 = v => v>0 ? fmtNumberBR(v,6) : '';
   const lista = ccxDespesasPadrao(p);
-  const put = (key, txt)=>{ const x = lista.find(d=>d.key===key); if(x) x.valor = txt; };
+  const put = (key, txt, moeda)=>{ const x = lista.find(d=>d.key===key); if(x){ x.valor = txt; if(moeda) x.moeda = moeda; } };
   let memRows = []; try{ memRows = getDuimpMemoriaRows(p); }catch(e){}
   const somaMem = k => memRows.reduce((t,r)=>t+(parseFloat(r[k])||0),0);
   const mFrete = somaMem('freteBrl'), mSeg = somaMem('seguroBrl'), mAcr = somaMem('acrescimosBrl'), mSisc = somaMem('taxaSiscomexBrl');
   const usd = brl => cambio ? brl/cambio : 0;
-  put('frete', mFrete>0 ? fmt6(usd(mFrete)) : fmt(parseFloat(p.frete)||0));
-  put('seguro', mSeg>0 ? fmt6(usd(mSeg)) : fmt(parseFloat(p.seguro)||0));
-  put('acresc', mAcr>0 ? fmt6(usd(mAcr)) : (m.additionsTotalBrl && cambio ? fmt6(usd(m.additionsTotalBrl)) : ''));
+  /* Da Memória de Cálculo entra em R$ e arredondado a 2 casas (o valor real da DI), em vez de USD com 6 casas. */
+  put('frete', mFrete>0 ? fmt(Math.round(mFrete*100)/100) : fmt(parseFloat(p.frete)||0), mFrete>0 ? 'BRL' : null);
+  put('seguro', mSeg>0 ? fmt(Math.round(mSeg*100)/100) : fmt(parseFloat(p.seguro)||0), mSeg>0 ? 'BRL' : null);
+  put('acresc', mAcr>0 ? fmt(Math.round(mAcr*100)/100) : (m.additionsTotalBrl && cambio ? fmt(Math.round(m.additionsTotalBrl*100)/100) : ''), (mAcr>0 || (m.additionsTotalBrl && cambio)) ? 'BRL' : null);
   put('sisc', mSisc>0 ? fmt(mSisc) : fmt(parseFloat(p.taxaSiscomex)||0));
   put('honorarios', fmt(pv('prestacaoDespachante')));
   put('dta', fmt(pv('dta')));
@@ -19312,10 +19339,10 @@ function ensureCustoImp(p){
       const soma = k => rows.reduce((t,r)=>t+(parseFloat(r[k])||0),0);
       const m = p.duimpMemoria || {};
       const acr = soma('acrescimosBrl') > 0 ? soma('acrescimosBrl') : (parseFloat(m.additionsTotalBrl)||0);
-      const alvo = { frete: soma('freteBrl')/cambio, seguro: soma('seguroBrl')/cambio, acresc: acr/cambio };
+      const alvo = { frete: soma('freteBrl'), seguro: soma('seguroBrl'), acresc: acr };   // em R$, arredondado a 2 casas
       Object.keys(alvo).forEach(key=>{
         const d = ci.despesas.find(x=>x.key===key);
-        if(d && !d.user && alvo[key]>0.0000001){ d.moeda = 'USD'; d.valor = fmtNumberBR(alvo[key], 6); }
+        if(d && !d.user && alvo[key]>0.005){ d.moeda = 'BRL'; d.valor = fmtNumberBR(Math.round(alvo[key]*100)/100); }
       });
       const sc = ci.despesas.find(x=>x.key==='sisc'); const sv = soma('taxaSiscomexBrl');
       if(sc && !sc.user && sv>0){ sc.moeda = 'BRL'; sc.valor = fmtNumberBR(sv); }
@@ -21803,6 +21830,58 @@ body.dark-mode .fx-spot{background:radial-gradient(240px circle at var(--mx,50%)
     el.children[1].addEventListener('click', ()=>{ if(toast===t) toast=null; t.out(); try{ onAction && onAction(); }catch(e){ console.error(e); } });
     toast = t; return t;
   };
+
+  /* 14 — EXCLUSÃO: um preenchimento vermelho varre o item da direita para a esquerda e, ao chegar na borda, ele some.
+     Genérico: detecta o clique em controles de excluir/remover, tira uma "foto" do item ANTES de a ação rodar e,
+     se a ação não foi cancelada no confirm(), toca a animação sobre a foto (o app já pode ter redesenhado a lista). */
+  const DEL_RE = /\b(remov|delet|exclu|apag)[a-z]*/i;
+  const ROWSEL = '.item-row, tr, .process-card, .product-row, .supplier-card, li, .chip, .tag, [class*="-row"], [class*="row-"], .card, [class*="-card"]';
+  let confirmState = null;
+  const nativeConfirm = window.confirm.bind(window);
+  window.confirm = function(msg){ const r = nativeConfirm(msg); if(confirmState) confirmState.result = r; return r; };
+  function looksDelete(el){
+    const oc = el.getAttribute('onclick') || '';
+    return DEL_RE.test(oc) || (el.classList.contains('btn-danger') && /(exclu|remov|apag|delet|×|✕)/i.test((el.title||'')+(el.textContent||'')+(el.getAttribute('aria-label')||'')));
+  }
+  /* A varredura roda ANTES de a ação acontecer (o item continua na tela, coberto de vermelho); no fim a ação original é
+     disparada de novo. Se houver confirm() e você cancelar, o vermelho recua e o item volta ao normal. */
+  function sweep(box){
+    const r = box.getBoundingClientRect();
+    if(r.width<4 || r.height<4 || (r.width>innerWidth*.92 && r.height>380)) return null;
+    const g = document.createElement('div');
+    g.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;z-index:100001;pointer-events:none;overflow:hidden;border-radius:${getComputedStyle(box).borderRadius};`;
+    const red = document.createElement('i');
+    red.style.cssText = 'position:absolute;inset:0;background:linear-gradient(90deg,#ff8a8a 0,#e03131 18%,#c92a2a 100%);opacity:.94;clip-path:inset(0 0 0 100%);';
+    g.appendChild(red); document.body.appendChild(g);
+    const run = red.animate([{clipPath:'inset(0 0 0 100%)'},{clipPath:'inset(0 0 0 0)'}], {duration:480, easing:'cubic-bezier(.45,.05,.35,1)', fill:'forwards'});
+    return {g, red, run};
+  }
+  let bypass = false;
+  document.addEventListener('click', e=>{
+    if(bypass || REDUCED()) return;
+    const ctl = e.target.closest && e.target.closest('button, [onclick]');
+    if(!ctl || ctl.disabled || !looksDelete(ctl)) return;
+    const box = ctl.parentElement && ctl.parentElement.closest(ROWSEL);
+    const sw = box && sweep(box);
+    if(!sw) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    sw.run.onfinish = ()=>{
+      const st = confirmState = {result:null};
+      bypass = true;
+      try{ ctl.click(); } finally { bypass = false; confirmState = null; }
+      if(st.result===false){   // cancelou: o vermelho recua
+        sw.red.animate([{clipPath:'inset(0 0 0 0)'},{clipPath:'inset(0 0 0 100%)'}], {duration:260, easing:'ease-out', fill:'forwards'}).onfinish = ()=>sw.g.remove();
+      } else {                 // excluído: o item já saiu, o vermelho colapsa
+        box.style.visibility = 'hidden';   // se o app demorar para redesenhar (grava antes), o item não reaparece sob o vermelho
+        const t0 = performance.now();   // o vermelho fica até o item realmente sair da lista (máx. 450 ms) e então some
+        const tick = ()=>{
+          if(box.isConnected && performance.now()-t0<450) return requestAnimationFrame(tick);
+          setTimeout(()=>{ sw.g.style.transition='opacity 60ms linear'; sw.g.style.opacity='0'; setTimeout(()=>sw.g.remove(), 80); }, 40);
+        };
+        requestAnimationFrame(tick);
+      }
+    };
+  }, true);
 
   /* ---- observador único: reage a DOM novo sem tocar na lógica do app ---- */
   let queued = false;
